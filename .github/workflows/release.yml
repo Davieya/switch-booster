@@ -19,13 +19,21 @@ jobs:
       - name: Build .app
         run: ./build.sh
 
-      - name: Package
-        run: zip -qry SwitchBooster.app.zip SwitchBooster.app
+      - name: Package DMG and zip
+        run: |
+          mkdir -p dmgroot
+          cp -R SwitchBooster.app dmgroot/
+          ln -s /Applications dmgroot/Applications
+          hdiutil create -volname "Switch Booster" \
+            -srcfolder dmgroot -ov -format UDZO SwitchBooster.dmg
+          ditto -c -k --sequesterRsrc --keepParent \
+            SwitchBooster.app SwitchBooster.app.zip
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" SwitchBooster.app.zip \
+          gh release create "${GITHUB_REF_NAME}" \
+            SwitchBooster.dmg SwitchBooster.app.zip \
             --title "Switch Booster ${GITHUB_REF_NAME}" \
             --generate-notes

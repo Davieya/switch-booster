@@ -13,12 +13,22 @@
 - 关闭时自动恢复 Clash 运行时参数，并自检系统网络配置是否被改动
 - 不常驻端口、不起服务、不改任何系统设置
 
-## 下载（不想编译）
+## 下载（推荐 DMG）
 
-去 [Releases](https://github.com/Davieya/switch-booster/releases) 下载 `SwitchBooster.app.zip`，解压得到 `SwitchBooster.app`，双击运行或拖进「应用程序」。
+去 [Releases](https://github.com/Davieya/switch-booster/releases) 下载 **`SwitchBooster.dmg`**：
 
-- 首次打开若被 Gatekeeper 拦截：右键 → 打开，或 系统设置 → 隐私与安全性 → 仍要打开。
-- Release 由 GitHub Actions 在 macOS arm64 runner 上构建，适用于 Apple Silicon Mac；Intel Mac 请用下面的源码编译方式。
+1. 双击挂载，窗口里有 `SwitchBooster` 和「应用程序」快捷方式
+2. 把 `SwitchBooster` 拖进「应用程序」
+3. 首次打开若被 Gatekeeper 拦截：右键 → 打开，或 系统设置 → 隐私与安全性 → 仍要打开
+
+也提供 `SwitchBooster.app.zip`（解压即用，不拖也能跑）。若下载后提示「已损坏」，是 quarantine 属性所致，执行：
+
+```bash
+xattr -cr /Applications/SwitchBooster.app
+```
+
+- Release 由 GitHub Actions 在 macOS arm64 runner 上构建并做 ad-hoc 签名，适用于 Apple Silicon Mac；Intel Mac 请用下面的源码编译方式。
+- `.app` 本身就是一个文件夹式的 bundle，解压/拖出后已经是完整应用；拖进「应用程序」只是换个存放位置，不是"变成 app"。
 
 ## 编译
 

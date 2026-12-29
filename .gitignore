@@ -1,6 +1,9 @@
 .build/
 .swiftpm/
 SwitchBooster.app/
+SwitchBooster.dmg
+SwitchBooster.app.zip
+dmgroot/
 .DS_Store
 *.xcuserdata
 *.xcworkspace/xcuserdata/
