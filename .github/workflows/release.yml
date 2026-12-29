@@ -1,0 +1,31 @@
+name: Build macOS app
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build .app
+        run: ./build.sh
+
+      - name: Package
+        run: zip -qry SwitchBooster.app.zip SwitchBooster.app
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" SwitchBooster.app.zip \
+            --title "Switch Booster ${GITHUB_REF_NAME}" \
+            --generate-notes

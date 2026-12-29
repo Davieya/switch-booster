@@ -13,6 +13,13 @@
 - 关闭时自动恢复 Clash 运行时参数，并自检系统网络配置是否被改动
 - 不常驻端口、不起服务、不改任何系统设置
 
+## 下载（不想编译）
+
+去 [Releases](https://github.com/Davieya/switch-booster/releases) 下载 `SwitchBooster.app.zip`，解压得到 `SwitchBooster.app`，双击运行或拖进「应用程序」。
+
+- 首次打开若被 Gatekeeper 拦截：右键 → 打开，或 系统设置 → 隐私与安全性 → 仍要打开。
+- Release 由 GitHub Actions 在 macOS arm64 runner 上构建，适用于 Apple Silicon Mac；Intel Mac 请用下面的源码编译方式。
+
 ## 编译
 
 需要 macOS 13+ 与 Xcode / Swift 6（命令行工具即可），无第三方依赖。
