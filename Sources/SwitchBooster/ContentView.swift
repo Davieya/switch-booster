@@ -20,7 +20,7 @@ struct ContentView: View {
                 actionButton
                 speedCard
                 detailsCard
-                DisclosureGroup("配置指引（首次使用看一次）", isExpanded: $showGuide) { guide }
+                DisclosureGroup("配置指引", isExpanded: $showGuide) { guide }
                     .font(.callout)
                 if !booster.checkResults.isEmpty { selfCheck }
                 footer
@@ -212,7 +212,7 @@ struct ContentView: View {
 
     private var footer: some View {
         HStack {
-            Text("v1.0.2 · 零改动模式").font(.caption2).foregroundColor(.secondary)
+            Text("v1.0.3").font(.caption2).foregroundColor(.secondary)
             Spacer()
             Button("退出") { NSApp.terminate(nil) }
                 .buttonStyle(.borderless).font(.caption)

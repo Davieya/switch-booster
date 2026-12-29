@@ -12,7 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let path = Bundle.main.path(forResource: "MenuIcon", ofType: "png"),
                let icon = NSImage(contentsOfFile: path) {
                 icon.isTemplate = true
-                icon.size = NSSize(width: 18, height: 18)
+                icon.size = NSSize(width: 22, height: 22)
                 button.image = icon
             } else {
                 button.image = NSImage(systemSymbolName: "gamecontroller.fill",

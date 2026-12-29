@@ -62,18 +62,16 @@ try png.write(to: out)
 print("已生成 \(out.path)")
 
 // 菜单栏模板图标（纯黑剪影，交给 macOS 自动着色）
+// 直接按 44 画布坐标绘制，让手柄占满宽度，避免等比缩放后留白过多导致状态栏里过小
 let M: CGFloat = 44
 let menu = NSImage(size: NSSize(width: M, height: M))
 menu.lockFocus()
 NSGraphicsContext.current?.cgContext.clear(CGRect(x: 0, y: 0, width: M, height: M))
 NSColor.black.setFill()
-let scale = NSAffineTransform()
-scale.scale(by: M / S)
-scale.concat()
-NSBezierPath(roundedRect: NSRect(x: 232, y: 400, width: 560, height: 250),
-             xRadius: 122, yRadius: 122).fill()
-NSBezierPath(ovalIn: NSRect(x: 208, y: 342, width: 216, height: 216)).fill()
-NSBezierPath(ovalIn: NSRect(x: 600, y: 342, width: 216, height: 216)).fill()
+NSBezierPath(ovalIn: NSRect(x: 2, y: 12, width: 16, height: 20)).fill()
+NSBezierPath(ovalIn: NSRect(x: 26, y: 12, width: 16, height: 20)).fill()
+NSBezierPath(roundedRect: NSRect(x: 6, y: 13, width: 32, height: 18),
+             xRadius: 9, yRadius: 9).fill()
 menu.unlockFocus()
 if let mtiff = menu.tiffRepresentation,
    let mrep = NSBitmapImageRep(data: mtiff),
