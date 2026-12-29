@@ -72,6 +72,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         true
     }
 
+    /// 机场网站的「一键导入」按钮：clash://install-config?url=…
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls { booster.handleIncomingURL(url) }
+    }
+
     // Cmd+Q / 注销 / 关机：同步停掉内核，不留进程
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         booster.shutdown()

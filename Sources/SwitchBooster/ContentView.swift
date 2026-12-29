@@ -37,6 +37,9 @@ struct ContentView: View {
             }
         }
         .frame(minWidth: 420, maxWidth: .infinity, minHeight: 780, maxHeight: .infinity)
+        .onReceive(booster.$pendingSubscriptionURL) { url in
+            if !url.isEmpty { subscriptionInput = url }
+        }
         .onReceive(booster.$switchIP.removeDuplicates()) { ip in
             // Switch 一连上，指引自动折叠一次；用户之后可手动再展开
             if ip != "未检测到", !guideAutoCollapsed {
@@ -110,6 +113,14 @@ struct ContentView: View {
                 .textFieldStyle(.roundedBorder)
                 .font(.callout)
                 .disableAutocorrection(true)
+                .onSubmit { booster.saveSubscription(subscriptionInput) }
+            Button {
+                subscriptionInput = booster.clipboardSubscriptionURL() ?? subscriptionInput
+            } label: {
+                Label("粘贴剪贴板里的链接", systemImage: "doc.on.clipboard")
+            }
+            .buttonStyle(.link)
+            .font(.caption)
             Button {
                 booster.saveSubscription(subscriptionInput)
             } label: {
@@ -169,6 +180,7 @@ struct ContentView: View {
             if let err = booster.errorText { errorCard(err) }
             if booster.isRunning {
                 if guideExpanded { guideCard } else { guideCollapsed }
+                if booster.showTroubleshoot { troubleshootCard }
                 speedCard
                 detailsCard
             }
@@ -184,6 +196,7 @@ struct ContentView: View {
                 badge("0.0.0.0:\(booster.port)", ok: true)
                 let connected = booster.switchIP != "未检测到"
                 badge(connected ? "Switch 已连接" : "Switch 未连接", ok: connected)
+                if booster.nintendoTraffic { badge("任天堂 CDN", ok: true) }
             }
             Spacer()
         }
@@ -258,6 +271,13 @@ struct ContentView: View {
                     .font(.subheadline).fontWeight(.semibold)
                 Text("只需做一次").font(.caption).foregroundColor(.secondary)
             }
+            if booster.addressUnchanged {
+                Label("代理地址和上次一样，Switch 上不用改", systemImage: "checkmark.circle.fill")
+                    .font(.caption).foregroundColor(success)
+            } else {
+                Label("首次使用或地址变了：请按下面的地址在 Switch 上填一次", systemImage: "exclamationmark.circle.fill")
+                    .font(.caption).foregroundColor(.orange)
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Text("1. 设置 → 互联网 → 互联网设置 → 选择当前 Wi-Fi → 更改设置")
                 Text("2. 「代理服务器设置」改为开启")
@@ -293,6 +313,25 @@ struct ContentView: View {
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 12).fill(cardFill))
+    }
+
+    // MARK: Switch 迟迟未连接时的排查步骤
+
+    private var troubleshootCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Switch 还没连上？按顺序检查", systemImage: "questionmark.circle")
+                .font(.subheadline).fontWeight(.semibold).foregroundColor(.orange)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("1. Switch 和这台 Mac 连的是同一个 Wi-Fi，而且不是访客网络")
+                Text("2. Switch 代理设置里的地址 = \(booster.macIP)，端口 = \(booster.port)")
+                Text("3. 路由器没开「AP 隔离 / 客户端隔离」（访客网络通常默认开着）")
+                Text("4. macOS 防火墙允许了 Switch Booster 的内核接受传入连接")
+            }
+            .font(.callout).foregroundColor(.secondary)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.orange.opacity(0.08)))
     }
 
     // MARK: D2 指引（折叠成一行）
@@ -340,10 +379,13 @@ struct ContentView: View {
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.primary.opacity(0.08))
                     Capsule().fill(brand)
-                        .frame(width: geo.size.width * min(1, max(0, booster.rateMBs / 12)))
+                        .frame(width: geo.size.width * min(1, max(0, booster.rateMBs / max(12, booster.peakRate))))
                 }
             }
             .frame(height: 6)
+            if booster.peakRate > 12 {
+                Text(String(format: "峰值 %.1f MB/s", booster.peakRate)).font(.caption2).foregroundColor(.secondary)
+            }
             Text(String(format: "本次累计下载 %.0f MB", booster.totalMB))
                 .font(.caption2).foregroundColor(.secondary)
         }
@@ -361,6 +403,12 @@ struct ContentView: View {
             }
             row("Switch IP", booster.switchIP)
             row("出口 IP", booster.exitIP)
+            if !booster.subscriptionInfo.isEmpty {
+                Text(booster.subscriptionInfo.joined(separator: "  ·  "))
+                    .font(.caption2).foregroundColor(.secondary)
+                    .lineLimit(2)
+                    .padding(.top, 2)
+            }
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 12).fill(cardFillFlat))

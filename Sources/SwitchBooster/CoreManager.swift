@@ -128,6 +128,7 @@ final class CoreManager {
             type: url-test
             use: [\(CoreManager.providerName)]
             filter: \(Self.yamlString(Self.regionFilter))
+            exclude-filter: \(Self.yamlString(Booster.infoNodePattern))
             url: https://www.gstatic.com/generate_204
             interval: 300
             tolerance: 50

@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import Combine
 
 /// 关闭后自检的一行
@@ -44,6 +45,18 @@ final class Booster: ObservableObject {
     /// 开启失败的原因，非空时界面显示橙色错误卡
     @Published var errorText: String?
     @Published var clashVergeProfiles: [(name: String, url: String)] = []
+    /// 本次开启后代理地址（IP:端口）和上次一样 → Switch 上不用改
+    @Published var addressUnchanged = false
+    /// Switch 的连接里出现了任天堂域名 → 说明流量真的是在走代理
+    @Published var nintendoTraffic = false
+    /// 开启超过 20 秒还没检测到 Switch → 展开排查步骤
+    @Published var showTroubleshoot = false
+    /// 订阅里的套餐信息伪节点（「剩余流量：xx GB」「套餐到期：…」）
+    @Published var subscriptionInfo: [String] = []
+    /// 本次会话的速率峰值，进度条按它自适应
+    @Published var peakRate: Double = 0
+    /// 通过 clash://install-config?url= 链接传入、等待用户确认的订阅
+    @Published var pendingSubscriptionURL = ""
 
     var isBusy: Bool { phase == .starting || phase == .stopping }
     var isRunning: Bool { phase == .running }
@@ -60,6 +73,14 @@ final class Booster: ObservableObject {
     private var tick = 0
     private var knownSwitchIP: String?
     private var guideIP: String?
+    private var runningSince: Date?
+
+    /// 机场塞进订阅里的信息伪节点，不是真节点
+    static let infoNodePattern = "(?i)剩余|到期|重置|过期|流量|官网|订阅|公告|expire|traffic|reset|update"
+
+    static func isInfoNode(_ name: String) -> Bool {
+        name.range(of: infoNodePattern, options: .regularExpression) != nil
+    }
 
     init() {
         prefs = Preferences.load(from: core.home)
@@ -74,15 +95,42 @@ final class Booster: ObservableObject {
             phase = .idle
             message = "准备就绪"
             // 两次使用之间 Mac 的 IP 常会变（DHCP），启动时直接提醒，别等 Switch 连不上才发现
-            if !prefs.lastGuideIP.isEmpty, let ip = NetworkInfo.primaryIPv4(),
-               ip != prefs.lastGuideIP {
-                message = "注意：Mac 的 IP 已从 \(prefs.lastGuideIP) 变为 \(ip)。开启后请把 Switch 上的代理地址改为 \(ip)（建议在路由器里给这台 Mac 绑定固定 IP）"
+            if let ip = NetworkInfo.primaryIPv4(), !prefs.lastGuideIP.isEmpty,
+               ip != prefs.lastGuideIP || port != prefs.lastGuidePort {
+                let portText = port != prefs.lastGuidePort ? "，端口改为 \(port)" : ""
+                message = "注意：Mac 的 IP 已从 \(prefs.lastGuideIP) 变为 \(ip)\(portText)。开启后请把 Switch 上的代理地址改为 \(ip):\(port)（建议在路由器里给这台 Mac 绑定固定 IP）"
             }
         }
     }
 
     private func onMain(_ block: @escaping () -> Void) {
         DispatchQueue.main.async(execute: block)
+    }
+
+    /// 处理 clash://install-config?url=… 或 switchbooster://install-config?url=… （机场网站的「一键导入」按钮）
+    func handleIncomingURL(_ url: URL) {
+        guard let scheme = url.scheme?.lowercased(),
+              ["clash", "switchbooster"].contains(scheme),
+              let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let target = comps.queryItems?.first(where: { $0.name == "url" })?.value,
+              target.hasPrefix("http") else { return }
+        pendingSubscriptionURL = target
+        guard !isBusy, !isRunning else { return }
+        phase = .needsSubscription
+        errorText = nil
+        message = "已从链接收到订阅，确认无误后点「保存」"
+    }
+
+    /// 剪贴板里如果是一个 http(s) 链接就返回，用于「粘贴剪贴板里的链接」按钮
+    func clipboardSubscriptionURL() -> String? {
+        guard let s = NSPasteboard.general.string(forType: .string)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+              s.hasPrefix("http://") || s.hasPrefix("https://"),
+              !s.contains(" "), URL(string: s) != nil else {
+            message = "剪贴板里不是链接"
+            return nil
+        }
+        return s
     }
 
     // MARK: 订阅
@@ -143,7 +191,6 @@ final class Booster: ObservableObject {
         let wantedNode = prefs.nodeName
         let prefPort = prefs.port
         let iface = NetworkInfo.outboundInterface()
-        let currentPort = port
 
         queue.async { [weak self] in
             guard let self else { return }
@@ -177,19 +224,28 @@ final class Booster: ObservableObject {
                 self.tick = 0
                 self.onMain {
                     self.guideIP = self.macIP
+                    // 和上次让用户填到 Switch 上的地址比较：一样就不用再动 Switch
+                    let firstTime = self.prefs.lastGuideIP.isEmpty
+                    self.addressUnchanged = !firstTime
+                        && self.prefs.lastGuideIP == self.macIP && self.prefs.lastGuidePort == port
                     self.prefs.lastGuideIP = self.macIP
+                    self.prefs.lastGuidePort = port
                     self.prefs.save(to: self.core.home)
                     self.knownSwitchIP = nil
                     self.totalMB = 0
+                    self.peakRate = 0
                     self.switchIP = "未检测到"
                     self.exitIP = "-"
+                    self.nintendoTraffic = false
+                    self.showTroubleshoot = false
+                    self.runningSince = Date()
                     self.restoreLines = []
                     self.phase = .running
-                    var text = "加速已开启。按下方指引在 Switch 上填一次代理地址即可"
-                    if port != prefPort {
-                        text += "（端口 \(prefPort) 被其他程序占用，已改用 \(port)，Switch 上请填 \(port)）"
-                    } else if port != currentPort {
-                        text += "（端口已改为 \(port)，Switch 上请填 \(port)）"
+                    var text = self.addressUnchanged
+                        ? "加速已开启。代理地址和上次一样（\(self.macIP):\(port)），Switch 上不用改"
+                        : "加速已开启。请在 Switch 上把代理设为 \(self.macIP):\(port)"
+                    if !self.addressUnchanged, port != prefPort {
+                        text += "（端口 \(prefPort) 被其他程序占用，已改用 \(port)）"
                     }
                     self.message = text
                     self.startTimer()
@@ -231,6 +287,10 @@ final class Booster: ObservableObject {
                 self.nodeNames = []
                 self.currentNode = CoreManager.autoGroupName
                 self.delays = [:]
+                self.nintendoTraffic = false
+                self.showTroubleshoot = false
+                self.subscriptionInfo = []
+                self.peakRate = 0
             }
         }
     }
@@ -260,9 +320,12 @@ final class Booster: ObservableObject {
         queue.async { [weak self] in
             guard let self else { return }
             let before = Dictionary(uniqueKeysWithValues:
-                client.providerInfo(CoreManager.providerName).map { ($0.name ?? "", $0.history?.last?.time ?? "") })
+                client.providerInfo(CoreManager.providerName)
+                    .filter { !Self.isInfoNode($0.name ?? "") }
+                    .map { ($0.name ?? "", $0.history?.last?.time ?? "") })
             client.healthCheck(provider: CoreManager.providerName)
             var infos = client.providerInfo(CoreManager.providerName)
+                .filter { !Self.isInfoNode($0.name ?? "") }
             let deadline = Date().addingTimeInterval(15)
             while Date() < deadline {
                 let allFresh = infos.allSatisfy { info in
@@ -271,6 +334,7 @@ final class Booster: ObservableObject {
                 if !infos.isEmpty, allFresh { break }
                 usleep(1_000_000)
                 infos = client.providerInfo(CoreManager.providerName)
+                    .filter { !Self.isInfoNode($0.name ?? "") }
             }
             let result = Self.delayStates(from: infos)
             let ok = result.values.filter { if case .ms = $0 { return true } else { return false } }.count
@@ -353,11 +417,20 @@ final class Booster: ObservableObject {
             var exit: String?
             if self.tick % 15 == 0 { exit = client.exitIP(port: self.port) }
             let group = client.group(CoreManager.groupName)
-            let names = group?.all ?? []
+            // 套餐信息伪节点不进节点列表
+            let names = (group?.all ?? []).filter { $0 == CoreManager.autoGroupName || !Self.isInfoNode($0) }
             let now = group?.now
             let autoNow = client.group(CoreManager.autoGroupName)?.now
-            // 从 /proxies 的 history 里拿内核健康检查记录的延迟，作为没手动测过时的兜底
-            let history = Self.delayStates(from: client.providerInfo(CoreManager.providerName))
+            let providerInfos = client.providerInfo(CoreManager.providerName)
+            // 从 history 里拿内核健康检查记录的延迟，作为没手动测过时的兜底
+            let history = Self.delayStates(from: providerInfos)
+            let infoNodes = providerInfos.compactMap { $0.name }.filter(Self.isInfoNode)
+            // Switch 的连接里出现任天堂域名，说明流量真的在走代理
+            let nintendo = switchConns.contains {
+                ($0.metadata?.host ?? "").lowercased().contains("nintendo")
+                    || ($0.metadata?.host ?? "").lowercased().contains("nintendo.co.jp")
+            }
+            let rate = bytesPerSecond / 1_048_576
 
             self.onMain {
                 if let p = primary {
@@ -368,10 +441,15 @@ final class Booster: ObservableObject {
                 }
                 self.switchIP = sip ?? "未检测到"
                 self.connectionCount = switchConns.count
-                self.rateMBs = bytesPerSecond / 1_048_576
+                self.rateMBs = rate
+                self.peakRate = max(rate, self.peakRate * 0.97)
                 self.rateMbps = bytesPerSecond * 8 / 1_000_000
                 self.totalMB = Double(total) / 1_048_576
                 if !names.isEmpty, self.nodeNames != names { self.nodeNames = names }
+                self.nintendoTraffic = nintendo
+                self.subscriptionInfo = infoNodes
+                self.showTroubleshoot = self.isRunning && sip == nil
+                    && Date().timeIntervalSince(self.runningSince ?? Date()) > 20
                 if let now, !now.isEmpty { self.currentNode = now }
                 self.autoNode = autoNow ?? ""
                 for (name, state) in history where self.delays[name] == nil {

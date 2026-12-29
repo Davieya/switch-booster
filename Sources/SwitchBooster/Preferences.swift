@@ -12,6 +12,8 @@ struct Preferences: Codable {
     var port = defaultPort
     /// 上次开启加速时让用户填到 Switch 上的 Mac IP，用于下次启动时提醒 IP 变化
     var lastGuideIP = ""
+    /// 上次开启时使用的端口
+    var lastGuidePort = defaultPort
 
     static func load(from dir: URL) -> Preferences {
         let url = dir.appendingPathComponent("preferences.json")
