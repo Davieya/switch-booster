@@ -1,0 +1,51 @@
+name: Build Windows app
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: windows/go.mod
+
+      - name: Selftest on Windows (invalid subscription → must fail gracefully)
+        shell: bash
+        run: |
+          go build -o ../SwitchBooster-console.exe .
+          ../SwitchBooster-console.exe --selftest
+
+      - name: Build GUI exe
+        shell: bash
+        run: |
+          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui" -o ../SwitchBooster-windows-amd64.exe .
+          ls -la ../SwitchBooster-windows-amd64.exe
+
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" ../SwitchBooster-windows-amd64.exe --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" ../SwitchBooster-windows-amd64.exe \
+              --title "Switch Booster $TAG" --generate-notes --repo "$GITHUB_REPOSITORY" \
+              || gh release upload "$TAG" ../SwitchBooster-windows-amd64.exe --clobber --repo "$GITHUB_REPOSITORY"
+          fi

@@ -175,3 +175,15 @@ design/
 ## 许可证
 
 本 App 代码以 MIT 许可发布。打包进去的 [mihomo](https://github.com/MetaCubeX/mihomo) 内核以 GPL-3.0 许可发布，其源码见上游仓库；分发本 App 时请保留此声明。
+
+## Windows 版
+
+同一个仓库的 [windows/](windows/) 目录是 Windows 版（Go 编写，单文件 `SwitchBooster-windows-amd64.exe`，内嵌同款 mihomo 内核）。和 macOS 版功能一致：自带内核、导入订阅、自动测速、关闭后恢复、不碰系统网络设置。
+
+- 界面在本机浏览器里打开（托盘图标 → 「打开面板」），关闭浏览器标签页不会停止加速，托盘右键「退出」或页面里的「退出」才会
+- 首次运行会在 `%LOCALAPPDATA%\SwitchBooster\` 释放内核和保存订阅；「清除数据」会删掉整个目录
+- Windows Defender 防火墙会在内核监听时弹「允许访问」：点「允许」并勾选「专用网络」
+- 未签名的 exe 首次运行会被 SmartScreen 拦：点「更多信息 → 仍要运行」
+- 不支持 Clash Verge 的 TUN 模式绕行（Windows 版不绑定网卡），Clash Verge 只开系统代理时无影响
+
+在 macOS / Linux 上交叉编译：`cd windows && ./build.sh`（需要 Go 1.23+）。

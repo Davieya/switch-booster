@@ -13,3 +13,4 @@ tools/AppIcon.iconset/
 .DS_Store
 *.xcuserdata
 *.xcworkspace/xcuserdata/
+windows/dist/

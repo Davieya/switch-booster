@@ -132,6 +132,7 @@ final class CoreManager {
             url: https://www.gstatic.com/generate_204
             interval: 300
             tolerance: 50
+            lazy: false
 
         rules:
           - MATCH,\(Self.groupName)

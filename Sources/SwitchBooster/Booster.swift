@@ -420,7 +420,8 @@ final class Booster: ObservableObject {
             // 套餐信息伪节点不进节点列表
             let names = (group?.all ?? []).filter { $0 == CoreManager.autoGroupName || !Self.isInfoNode($0) }
             let now = group?.now
-            let autoNow = client.group(CoreManager.autoGroupName)?.now
+            let autoNowRaw = client.group(CoreManager.autoGroupName)?.now ?? ""
+            let autoNow = autoNowRaw == "COMPATIBLE" ? "" : autoNowRaw
             let providerInfos = client.providerInfo(CoreManager.providerName)
             // 从 history 里拿内核健康检查记录的延迟，作为没手动测过时的兜底
             let history = Self.delayStates(from: providerInfos)
