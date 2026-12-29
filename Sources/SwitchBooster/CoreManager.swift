@@ -109,7 +109,7 @@ final class CoreManager {
           store-fake-ip: false
 
         proxy-providers:
-          \(Self.providerName):
+          \(CoreManager.providerName):
             type: http
             url: \(Self.yamlString(subscription))
             path: sub.yaml
@@ -123,10 +123,10 @@ final class CoreManager {
           - name: \(Self.groupName)
             type: select
             proxies: [\(Self.autoGroupName)]
-            use: [\(Self.providerName)]
+            use: [\(CoreManager.providerName)]
           - name: \(Self.autoGroupName)
             type: url-test
-            use: [\(Self.providerName)]
+            use: [\(CoreManager.providerName)]
             filter: \(Self.yamlString(Self.regionFilter))
             url: https://www.gstatic.com/generate_204
             interval: 300
@@ -214,7 +214,7 @@ final class CoreManager {
         let client = ClashClient(socket: socketPath)
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            if !client.providerProxies(Self.providerName).isEmpty { return true }
+            if !client.providerProxies(CoreManager.providerName).isEmpty { return true }
             usleep(500_000)
         }
         return false
@@ -331,6 +331,23 @@ enum SelfTest {
             let group = client.group(CoreManager.groupName)?.all ?? []
             _ = step(!auto.isEmpty, "Auto 组过滤后 = \(auto)")
             _ = step(group.count == nodes.count + 1, "Switch 组 = \(group)")
+            // 延迟测试：触发健康检查，等每个节点的 history 刷新
+            let before = Dictionary(uniqueKeysWithValues:
+                client.providerInfo(CoreManager.providerName).map { ($0.name ?? "", $0.history?.last?.time ?? "") })
+            client.healthCheck(provider: CoreManager.providerName)
+            var infos = client.providerInfo(CoreManager.providerName)
+            let deadline = Date().addingTimeInterval(15)
+            while Date() < deadline {
+                let fresh = infos.allSatisfy { ($0.history?.last?.time ?? "") != (before[$0.name ?? ""] ?? "") }
+                if !infos.isEmpty, fresh { break }
+                usleep(1_000_000)
+                infos = client.providerInfo(CoreManager.providerName)
+            }
+            let states = Booster.delayStates(from: infos)
+            for info in infos {
+                let s = states[info.name ?? ""]
+                _ = step(s != nil, "  \(info.name ?? "?") → \(s.map { if case .ms(let d) = $0 { return "\(d) ms" } else { return "超时" } } ?? "无记录")")
+            }
         }
 
         print("[5/5] 停止并自检")

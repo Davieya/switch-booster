@@ -77,6 +77,12 @@ struct ProxyInfo: Codable {
     var now: String?
     var all: [String]?
     var alive: Bool?
+    var history: [ProxyHistory]?
+}
+
+struct ProxyHistory: Codable {
+    var time: String?
+    var delay: Int?
 }
 
 struct ProxiesResponse: Codable {
@@ -85,6 +91,10 @@ struct ProxiesResponse: Codable {
 
 struct ProviderResponse: Codable {
     var proxies: [ProxyInfo]?
+}
+
+struct DelayResponse: Codable {
+    var delay: Int?
 }
 
 // MARK: - mihomo 内核 API（Unix socket，本地内核无需 secret）
@@ -130,6 +140,15 @@ struct ClashClient {
         return try? JSONDecoder().decode(ClashConnections.self, from: data)
     }
 
+    /// GET /group/{name}/delay：对某个分组做一次延迟测试（Auto 这种内置分组可用）
+    func delay(group name: String, url: String, timeoutMs: Int) -> Int? {
+        let enc = { (s: String) in s.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? s }
+        guard let text = request("/group/\(enc(name))/delay?url=\(enc(url))&timeout=\(timeoutMs)"),
+              let data = text.data(using: .utf8),
+              let resp = try? JSONDecoder().decode(DelayResponse.self, from: data) else { return nil }
+        return resp.delay
+    }
+
     /// GET /proxies/{group}：返回选择组的全部候选（all）与当前选中（now）
     func group(_ name: String) -> ProxyInfo? {
         guard let text = request("/proxies/\(name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name)"),
@@ -143,12 +162,22 @@ struct ClashClient {
         request("/proxies/\(group)", method: "PUT", body: ["name": name]) != nil
     }
 
-    /// GET /providers/proxies/{provider}：返回订阅里的全部节点名
-    func providerProxies(_ name: String) -> [String] {
+    /// GET /providers/proxies/{provider}：订阅里的全部节点（含 alive 与延迟历史）
+    func providerInfo(_ name: String) -> [ProxyInfo] {
         guard let text = request("/providers/proxies/\(name)"),
               let data = text.data(using: .utf8),
               let resp = try? JSONDecoder().decode(ProviderResponse.self, from: data) else { return [] }
-        return (resp.proxies ?? []).compactMap { $0.name }
+        return resp.proxies ?? []
+    }
+
+    func providerProxies(_ name: String) -> [String] {
+        providerInfo(name).compactMap { $0.name }
+    }
+
+    /// GET /providers/proxies/{provider}/healthcheck：让内核对订阅里全部节点做一轮延迟测试，
+    /// 结果写进各节点的 history（Clash Verge 的「健康检查」按钮就是这个）。
+    func healthCheck(provider: String) {
+        _ = request("/providers/proxies/\(provider)/healthcheck")
     }
 
     /// 通过本内核的 mixed-port 访问外部 IP 服务，得到的是当前节点的出口 IP

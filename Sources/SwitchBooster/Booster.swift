@@ -8,6 +8,12 @@ struct CheckLine: Identifiable {
     let ok: Bool
 }
 
+/// 节点延迟
+enum DelayState: Equatable {
+    case ms(Int)
+    case timeout
+}
+
 /// 界面状态机 + 加速编排。
 ///
 /// 开启：生成配置 → 拉起自带内核 → 等 API 就绪 → 验证订阅拉到节点 → 开始监控。
@@ -29,6 +35,9 @@ final class Booster: ObservableObject {
     @Published var currentNode = CoreManager.autoGroupName
     /// Auto 组当前实际选中的节点（用于下拉框里显示「Auto · 香港 01」）
     @Published var autoNode = ""
+    /// 每个节点的延迟（ms）；timeout 表示测过但不通
+    @Published var delays: [String: DelayState] = [:]
+    @Published var testing = false
     @Published var exitIP = "-"
     @Published var restoreLines: [CheckLine] = []
     @Published var restorePassed = false
@@ -95,7 +104,15 @@ final class Booster: ObservableObject {
     func editSubscription() {
         guard !isBusy, !isRunning else { return }
         phase = .needsSubscription
-        message = "粘贴新的订阅链接"
+        errorText = nil
+        message = "粘贴新的订阅链接，或点「返回」取消"
+    }
+
+    func cancelEditSubscription() {
+        guard phase == .needsSubscription, !prefs.subscriptionURL.isEmpty else { return }
+        phase = .idle
+        errorText = nil
+        message = "准备就绪"
     }
 
     func clearAllData() {
@@ -106,6 +123,7 @@ final class Booster: ObservableObject {
         nodeNames = []
         restoreLines = []
         errorText = nil
+        delays = [:]
         totalMB = 0
         exitIP = "-"
         phase = .needsSubscription
@@ -175,6 +193,7 @@ final class Booster: ObservableObject {
                     }
                     self.message = text
                     self.startTimer()
+                    self.testAllDelays()
                 }
                 self.refresh()
             } catch {
@@ -211,6 +230,7 @@ final class Booster: ObservableObject {
                 self.connectionCount = 0
                 self.nodeNames = []
                 self.currentNode = CoreManager.autoGroupName
+                self.delays = [:]
             }
         }
     }
@@ -230,6 +250,52 @@ final class Booster: ObservableObject {
     }
 
     // MARK: 节点
+
+    /// 对订阅里全部节点做一轮延迟测试：触发内核健康检查，等每个节点的 history 时间戳刷新
+    func testAllDelays() {
+        guard !testing else { return }
+        testing = true
+        message = "正在测试节点延迟…"
+        let client = self.client
+        queue.async { [weak self] in
+            guard let self else { return }
+            let before = Dictionary(uniqueKeysWithValues:
+                client.providerInfo(CoreManager.providerName).map { ($0.name ?? "", $0.history?.last?.time ?? "") })
+            client.healthCheck(provider: CoreManager.providerName)
+            var infos = client.providerInfo(CoreManager.providerName)
+            let deadline = Date().addingTimeInterval(15)
+            while Date() < deadline {
+                let allFresh = infos.allSatisfy { info in
+                    (info.history?.last?.time ?? "") != (before[info.name ?? ""] ?? "")
+                }
+                if !infos.isEmpty, allFresh { break }
+                usleep(1_000_000)
+                infos = client.providerInfo(CoreManager.providerName)
+            }
+            let result = Self.delayStates(from: infos)
+            let ok = result.values.filter { if case .ms = $0 { return true } else { return false } }.count
+            let best = result.values.compactMap { state -> Int? in
+                if case .ms(let d) = state { return d } else { return nil }
+            }.min()
+            self.onMain {
+                self.delays.merge(result) { _, new in new }
+                self.testing = false
+                self.message = ok == 0
+                    ? "测速完成：\(infos.count) 个节点全部超时"
+                    : "测速完成：\(ok)/\(infos.count) 个节点可用，最低 \(best ?? 0) ms"
+            }
+        }
+    }
+
+    /// 把内核健康检查的 history 转成界面用的延迟状态
+    static func delayStates(from infos: [ProxyInfo]) -> [String: DelayState] {
+        var result: [String: DelayState] = [:]
+        for info in infos {
+            guard let name = info.name, let last = info.history?.last, let d = last.delay else { continue }
+            result[name] = d > 0 ? .ms(d) : .timeout
+        }
+        return result
+    }
 
     func selectNode(_ name: String) {
         currentNode = name
@@ -290,6 +356,8 @@ final class Booster: ObservableObject {
             let names = group?.all ?? []
             let now = group?.now
             let autoNow = client.group(CoreManager.autoGroupName)?.now
+            // 从 /proxies 的 history 里拿内核健康检查记录的延迟，作为没手动测过时的兜底
+            let history = Self.delayStates(from: client.providerInfo(CoreManager.providerName))
 
             self.onMain {
                 if let p = primary {
@@ -306,6 +374,9 @@ final class Booster: ObservableObject {
                 if !names.isEmpty, self.nodeNames != names { self.nodeNames = names }
                 if let now, !now.isEmpty { self.currentNode = now }
                 self.autoNode = autoNow ?? ""
+                for (name, state) in history where self.delays[name] == nil {
+                    self.delays[name] = state
+                }
                 if let exit, !exit.isEmpty { self.exitIP = exit }
             }
         }

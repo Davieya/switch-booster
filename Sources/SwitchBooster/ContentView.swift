@@ -9,6 +9,7 @@ struct ContentView: View {
     @State private var confirmClear = false
     @State private var guideExpanded = true
     @State private var guideAutoCollapsed = false
+    @State private var showNodePicker = false
 
     private let brand = LinearGradient(
         colors: [Color(red: 0.30, green: 0.56, blue: 1.00),
@@ -142,6 +143,14 @@ struct ContentView: View {
             Text("订阅链接只保存在本机 ~/Library/Application Support/SwitchBooster（权限仅本人可读），不会上传到任何地方。")
                 .font(.caption2).foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if !booster.prefs.subscriptionURL.isEmpty {
+                Button {
+                    booster.cancelEditSubscription()
+                } label: {
+                    Text("返回，不修改").frame(maxWidth: .infinity).padding(.vertical, 7)
+                }
+                .buttonStyle(.bordered)
+            }
             if let err = booster.errorText {
                 Text(err).font(.caption).foregroundColor(failure)
                     .fixedSize(horizontal: false, vertical: true)
@@ -230,7 +239,7 @@ struct ContentView: View {
                 .font(.callout).foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Button("修改订阅") {
-                subscriptionInput = ""
+                subscriptionInput = booster.prefs.subscriptionURL
                 booster.editSubscription()
             }
             .buttonStyle(.bordered).controlSize(.small)
@@ -357,34 +366,119 @@ struct ContentView: View {
         .background(RoundedRectangle(cornerRadius: 12).fill(cardFillFlat))
     }
 
-    /// 「Auto 香港 01 ▾」样式的下拉；第一项永远是 Auto
+    /// 当前生效的节点名：Auto 时显示 Auto 组实际选中的节点
+    private var effectiveNode: String {
+        booster.currentNode == CoreManager.autoGroupName ? booster.autoNode : booster.currentNode
+    }
+
+    /// 「[Auto] 香港 01 · 86 ms ▾」，点开是按延迟排序的节点面板
     private var nodePicker: some View {
         let isAuto = booster.currentNode == CoreManager.autoGroupName
-        return Menu {
-            Picker("节点", selection: Binding(get: { booster.currentNode },
-                                              set: { booster.selectNode($0) })) {
-                ForEach(booster.nodeNames, id: \.self) { Text($0).tag($0) }
+        return HStack(spacing: 6) {
+            Button {
+                showNodePicker = true
+            } label: {
+                HStack(spacing: 6) {
+                    Text(isAuto ? "Auto" : "手动")
+                        .font(.caption2).fontWeight(.medium).foregroundColor(.white)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(accent))
+                    Text(effectiveNode.isEmpty ? "自动选择" : effectiveNode)
+                        .font(.callout).lineLimit(1)
+                    Spacer(minLength: 4)
+                    if let state = booster.delays[effectiveNode] { delayText(state).font(.caption) }
+                    Image(systemName: "chevron.down").font(.caption2).foregroundColor(.secondary)
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 26)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .controlBackgroundColor)))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.12)))
             }
-        } label: {
-            HStack(spacing: 6) {
-                Text(isAuto ? "Auto" : "手动")
-                    .font(.caption2).fontWeight(.medium).foregroundColor(.white)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(RoundedRectangle(cornerRadius: 5).fill(accent))
-                Text(isAuto ? (booster.autoNode.isEmpty ? "自动选择" : booster.autoNode) : booster.currentNode)
-                    .font(.callout).lineLimit(1)
-                Spacer()
-                Image(systemName: "chevron.down").font(.caption2).foregroundColor(.secondary)
+            .buttonStyle(.plain)
+            .popover(isPresented: $showNodePicker, arrowEdge: .bottom) { nodePopover }
+
+            Button {
+                booster.testAllDelays()
+            } label: {
+                if booster.testing {
+                    ProgressView().controlSize(.small).frame(width: 16)
+                } else {
+                    Image(systemName: "arrow.clockwise").frame(width: 16)
+                }
             }
-            .padding(.horizontal, 8)
-            .frame(height: 26)
-            .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .controlBackgroundColor)))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.12)))
+            .buttonStyle(.borderless)
+            .disabled(booster.testing)
+            .help("测试所有节点的延迟")
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// 节点面板：Auto 置顶，其余按延迟从低到高，超时/未测的排最后
+    private var nodePopover: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("选择节点").font(.subheadline).fontWeight(.semibold)
+                Spacer()
+                Button {
+                    booster.testAllDelays()
+                } label: {
+                    Label("测速", systemImage: "bolt.horizontal")
+                }
+                .controlSize(.small)
+                .disabled(booster.testing)
+            }
+            .padding(12)
+            Divider()
+            List {
+                ForEach(sortedNodeNames, id: \.self) { name in
+                    Button {
+                        booster.selectNode(name)
+                        showNodePicker = false
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: name == booster.currentNode ? "checkmark" : "")
+                                .foregroundColor(accent)
+                                .frame(width: 12)
+                            Text(name).lineLimit(1)
+                            Spacer()
+                            if let state = booster.delays[name == CoreManager.autoGroupName ? booster.autoNode : name] {
+                                delayText(state)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .listStyle(.plain)
+            .frame(width: 320, height: 300)
+        }
+    }
+
+    private var sortedNodeNames: [String] {
+        func rank(_ name: String) -> Int {
+            let key = name == CoreManager.autoGroupName ? booster.autoNode : name
+            switch booster.delays[key] {
+            case .ms(let d): return d
+            case .timeout: return 1_000_000
+            case nil: return 2_000_000
+            }
+        }
+        return booster.nodeNames.sorted { a, b in
+            if a == CoreManager.autoGroupName { return true }
+            if b == CoreManager.autoGroupName { return false }
+            let (ra, rb) = (rank(a), rank(b))
+            return ra == rb ? a < b : ra < rb
+        }
+    }
+
+    /// 延迟文字：<200 绿、<500 橙、其余红；超时灰色
+    private func delayText(_ state: DelayState) -> some View {
+        switch state {
+        case .ms(let d):
+            return Text("\(d) ms").monospacedDigit()
+                .foregroundColor(d < 200 ? success : (d < 500 ? .orange : failure))
+        case .timeout:
+            return Text("超时").foregroundColor(.secondary)
+        }
     }
 
     private func row(_ title: String, _ value: String) -> some View {
@@ -431,7 +525,7 @@ struct ContentView: View {
         HStack(spacing: 14) {
             if !booster.isRunning && !booster.isBusy {
                 Button("修改订阅") {
-                    subscriptionInput = ""
+                    subscriptionInput = booster.prefs.subscriptionURL
                     booster.editSubscription()
                 }
                 .buttonStyle(.borderless).font(.caption).foregroundColor(accent)
