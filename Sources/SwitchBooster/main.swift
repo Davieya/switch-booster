@@ -23,10 +23,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             defer: false
         )
         mainWindow.title = "Switch Booster"
-        mainWindow.contentViewController = NSHostingController(
+        // 用固定尺寸的 NSHostingView 填满窗口，而不是 NSHostingController：
+        // 后者会按 SwiftUI 内容的「理想尺寸」缩放窗口，而 ScrollView 没有固有高度，
+        // 窗口会被压成只剩顶栏。固定 420×780，ScrollView 吃掉剩余高度。
+        let hosting = NSHostingView(
             rootView: ContentView().environmentObject(booster)
         )
-        mainWindow.setFrameAutosaveName("SwitchBoosterMainWindow")
+        hosting.frame = NSRect(x: 0, y: 0, width: 420, height: 780)
+        hosting.autoresizingMask = [.width, .height]
+        mainWindow.contentView = hosting
+        // 名字带 V2：不要沿用 v1 保存的 380×700 窗口尺寸
+        mainWindow.setFrameAutosaveName("SwitchBoosterMainWindowV2")
         mainWindow.center()
         mainWindow.makeKeyAndOrderFront(nil)
         window = mainWindow

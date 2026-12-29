@@ -35,7 +35,7 @@ struct ContentView: View {
                 .padding(16)
             }
         }
-        .frame(width: 420)
+        .frame(minWidth: 420, maxWidth: .infinity, minHeight: 780, maxHeight: .infinity)
         .onReceive(booster.$switchIP.removeDuplicates()) { ip in
             // Switch 一连上，指引自动折叠一次；用户之后可手动再展开
             if ip != "未检测到", !guideAutoCollapsed {
