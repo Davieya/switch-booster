@@ -212,7 +212,7 @@ struct ContentView: View {
 
     private var footer: some View {
         HStack {
-            Text("v1.0.5").font(.caption2).foregroundColor(.secondary)
+            Text("v1.0.6").font(.caption2).foregroundColor(.secondary)
             Spacer()
             Button("退出") { NSApp.terminate(nil) }
                 .buttonStyle(.borderless).font(.caption)

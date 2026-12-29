@@ -119,6 +119,9 @@ Sources/SwitchBooster/
 
 ## 常见问题
 
+**按 ⌘Q 退不出去**
+纯代码 AppKit 应用默认没有主菜单，⌘Q 的快捷键绑定来自应用菜单里的「退出」项，主菜单缺失时系统不会把 ⌘Q 映射到 `terminate:`。v1.0.6 起已手动创建主菜单（含「关于」「退出 Switch Booster」「窗口」菜单），⌘Q 可正常退出并自动恢复 Clash 运行时参数。
+
 **「Apple 无法验证 SwitchBooster.app 是否包含可能危害 Mac 安全或泄漏隐私的恶意软件」是中毒了吗**
 不是。这是 Gatekeeper 对未公证应用的固定措辞，含义是「Apple 没有验证过这个开发者」，不是「扫描出了恶意软件」。本项目无 Developer ID 签名、无 Apple 公证，只有 ad-hoc 签名。想跳过提示：右键 → 打开；或 系统设置 → 隐私与安全性 → 仍要打开；或执行 `xattr -cr /Applications/SwitchBooster.app` 移除 quarantine 属性。不放心可以直接看源码，或本地 `./build.sh` 自行编译。
 
