@@ -38,7 +38,7 @@ func runCommand(_ path: String, _ args: [String], timeout: TimeInterval = 6) -> 
     while process.isRunning, Date() < deadline { usleep(50_000) }
     if process.isRunning { process.terminate() }
     // 被拉起的子进程可能仍持有管道写端，只短暂等读线程，绝不无限等待
-    _ = sem.wait(timeout: .now() + 0.3)
+    _ = sem.wait(timeout: .now() + 0.8)
     return String(data: box.get(), encoding: .utf8) ?? ""
 }
 
@@ -83,10 +83,49 @@ struct ClashConnections: Codable {
 // MARK: - Clash Verge 内核客户端（Unix socket）
 
 enum ClashClient {
-    static let socketPath = "/tmp/verge/verge-mihomo.sock"
     static let mixedPort = 7897
     static let appName = "Clash Verge"
     static let appPath = "/Applications/Clash Verge.app"
+
+    private static let socketLock = NSLock()
+    private static var cachedSocket: String?
+
+    /// 动态发现 Clash Verge 内核的 Unix socket。
+    /// 旧版在 /tmp/verge/，新版 Clash Verge Rev 放在系统临时目录，且会随升级变化，
+    /// 所以依次尝试：运行时配置里的 external-controller-unix → NSTemporaryDirectory → 旧路径。
+    /// 每个候选都必须能真实响应 /version，避免选中残留的死 socket。
+    static var socketPath: String {
+        socketLock.lock()
+        let cached = cachedSocket
+        socketLock.unlock()
+        if let cached, FileManager.default.fileExists(atPath: cached) { return cached }
+
+        var candidates: [String] = []
+        let cfgPath = NSHomeDirectory()
+            + "/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/clash-verge.yaml"
+        if let text = try? String(contentsOfFile: cfgPath, encoding: .utf8) {
+            for line in text.split(separator: "\n") {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                guard trimmed.hasPrefix("external-controller-unix:") else { continue }
+                let value = trimmed.dropFirst("external-controller-unix:".count)
+                    .trimmingCharacters(in: .whitespaces)
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "'\""))
+                if !value.isEmpty { candidates.append(value) }
+            }
+        }
+        candidates.append(NSTemporaryDirectory() + "verge-mihomo.sock")
+        candidates.append("/tmp/verge/verge-mihomo.sock")
+
+        for candidate in candidates where FileManager.default.fileExists(atPath: candidate) {
+            if !(request("/version", socket: candidate) ?? "").isEmpty {
+                socketLock.lock()
+                cachedSocket = candidate
+                socketLock.unlock()
+                return candidate
+            }
+        }
+        return candidates.first ?? "/tmp/verge/verge-mihomo.sock"
+    }
 
     static var isAlive: Bool {
         FileManager.default.fileExists(atPath: socketPath) && !version.isEmpty
@@ -96,10 +135,12 @@ enum ClashClient {
         request("/version") ?? ""
     }
 
-    static func request(_ path: String, method: String = "GET", body: [String: Any]? = nil) -> String? {
-        guard FileManager.default.fileExists(atPath: socketPath) else { return nil }
+    static func request(_ path: String, method: String = "GET",
+                        body: [String: Any]? = nil, socket: String? = nil) -> String? {
+        let sock = socket ?? socketPath
+        guard FileManager.default.fileExists(atPath: sock) else { return nil }
         var args = ["-s", "--max-time", "5",
-                    "--unix-socket", socketPath, "-X", method,
+                    "--unix-socket", sock, "-X", method,
                     "http://localhost\(path)"]
         if let body, let data = try? JSONSerialization.data(withJSONObject: body),
            let text = String(data: data, encoding: .utf8) {

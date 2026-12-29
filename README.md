@@ -122,6 +122,9 @@ Sources/SwitchBooster/
 **「Apple 无法验证 SwitchBooster.app 是否包含可能危害 Mac 安全或泄漏隐私的恶意软件」是中毒了吗**
 不是。这是 Gatekeeper 对未公证应用的固定措辞，含义是「Apple 没有验证过这个开发者」，不是「扫描出了恶意软件」。本项目无 Developer ID 签名、无 Apple 公证，只有 ad-hoc 签名。想跳过提示：右键 → 打开；或 系统设置 → 隐私与安全性 → 仍要打开；或执行 `xattr -cr /Applications/SwitchBooster.app` 移除 quarantine 属性。不放心可以直接看源码，或本地 `./build.sh` 自行编译。
 
+**面板显示「Clash Verge 未就绪，请手动打开后重试」**
+应用会自动发现 Clash Verge 内核的 Unix socket：先读 `clash-verge.yaml` 里的 `external-controller-unix`，再试系统临时目录 `NSTemporaryDirectory()/verge-mihomo.sock`，最后才是旧版的 `/tmp/verge/verge-mihomo.sock`，并且只接受能真实响应 `/version` 的 socket（不会误选残留的死 socket）。新版 Clash Verge Rev 已改用临时目录路径，旧版写死 `/tmp/verge` 会导致一直显示未就绪，v1.0.5 起已修复。
+
 **面板显示「Clash Verge 未运行」**
 应用会自动 `open -a "Clash Verge"` 启动它；若路径不是 `/Applications/Clash Verge.app`，改 `ClashClient.swift` 里的 `appPath`。
 
