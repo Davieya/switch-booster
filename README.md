@@ -19,9 +19,16 @@
 
 1. 双击挂载，窗口里有 `SwitchBooster` 和「应用程序」快捷方式
 2. 把 `SwitchBooster` 拖进「应用程序」
-3. 首次打开若被 Gatekeeper 拦截：右键 → 打开，或 系统设置 → 隐私与安全性 → 仍要打开
+3. 首次打开若被 Gatekeeper 拦截（提示「Apple 无法验证…是否包含可能危害 Mac 安全或泄漏隐私的恶意软件」）：右键 → 打开，或 系统设置 → 隐私与安全性 → 仍要打开
 
-也提供 `SwitchBooster.app.zip`（解压即用，不拖也能跑）。若下载后提示「已损坏」，是 quarantine 属性所致，执行：
+> **为什么会有这个提示**：本项目没有加入 Apple Developer Program，因此没有 Developer ID 签名、也没有做 Apple 公证（notarization），构建时只做了 ad-hoc 签名（`codesign --sign -`）。Gatekeeper 对所有「未经 Apple 验证的开发者」的应用都会显示这句话，含义是**「无法验证来源」，不是「检测到恶意软件」**。全部源码在仓库里公开，也可以按下面的编译步骤在本地自己构建，得到的是同一份代码。
+
+也提供 `SwitchBooster.app.zip`（解压即用，不拖也能跑）。两种提示不一样，都属正常：
+
+| 提示 | 含义 | 处理 |
+|---|---|---|
+| Apple 无法验证…恶意软件 | 无 Developer ID / 公证，Apple 没验证过开发者 | 右键 → 打开；或 隐私与安全性 → 仍要打开 |
+| …已损坏，无法打开 | 签名资源不完整，或 quarantine 属性未清除 | 装 DMG 版本；或执行 `xattr -cr` |
 
 ```bash
 xattr -cr /Applications/SwitchBooster.app
@@ -96,6 +103,9 @@ Switch 的下载域名 `atum.*.d4c.srv.nintendo.net` 会 CNAME 到 Akamai。国�
 Package.swift                  SwiftPM 清单
 build.sh                       编译并打包成 .app
 Resources/Info.plist           LSUIElement 菜单栏应用配置
+Resources/AppIcon.icns         应用图标
+Resources/MenuIcon.png        菜单栏模板图标（单色，随深浅模式自动变化）
+tools/make_icon.swift          图标生成脚本
 Sources/SwitchBooster/
   main.swift                   入口、NSStatusItem、NSPopover
   ContentView.swift            SwiftUI 界面
@@ -105,6 +115,9 @@ Sources/SwitchBooster/
 ```
 
 ## 常见问题
+
+**「Apple 无法验证 SwitchBooster.app 是否包含可能危害 Mac 安全或泄漏隐私的恶意软件」是中毒了吗**
+不是。这是 Gatekeeper 对未公证应用的固定措辞，含义是「Apple 没有验证过这个开发者」，不是「扫描出了恶意软件」。本项目无 Developer ID 签名、无 Apple 公证，只有 ad-hoc 签名。想跳过提示：右键 → 打开；或 系统设置 → 隐私与安全性 → 仍要打开；或执行 `xattr -cr /Applications/SwitchBooster.app` 移除 quarantine 属性。不放心可以直接看源码，或本地 `./build.sh` 自行编译。
 
 **面板显示「Clash Verge 未运行」**
 应用会自动 `open -a "Clash Verge"` 启动它；若路径不是 `/Applications/Clash Verge.app`，改 `ClashClient.swift` 里的 `appPath`。

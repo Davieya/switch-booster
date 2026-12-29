@@ -9,8 +9,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem.button {
-            button.image = NSImage(systemSymbolName: "gamecontroller",
-                                   accessibilityDescription: "Switch Booster")
+            if let path = Bundle.main.path(forResource: "MenuIcon", ofType: "png"),
+               let icon = NSImage(contentsOfFile: path) {
+                icon.isTemplate = true
+                icon.size = NSSize(width: 18, height: 18)
+                button.image = icon
+            } else {
+                button.image = NSImage(systemSymbolName: "gamecontroller.fill",
+                                       accessibilityDescription: "Switch Booster")
+            }
             button.action = #selector(togglePopover)
             button.target = self
         }

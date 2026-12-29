@@ -4,6 +4,9 @@ SwitchBooster.app/
 SwitchBooster.dmg
 SwitchBooster.app.zip
 dmgroot/
+tools/icon_1024.png
+tools/AppIcon.iconset/
+tools/MenuIcon.png
 .DS_Store
 *.xcuserdata
 *.xcworkspace/xcuserdata/
