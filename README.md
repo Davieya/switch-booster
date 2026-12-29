@@ -1,47 +1,94 @@
 # Switch Booster
 
-一个 macOS 桌面小应用（带菜单栏入口），让 Nintendo Switch 2 的下载流量走 Mac 上 Clash Verge 的代理线路，用来加速 eShop / 游戏下载。
+一个 macOS 桌面应用，让 Nintendo Switch 2 的 eShop / 游戏下载走你自己机场（VPN 套餐）的节点。
 
-**核心约束：绝不改动 macOS 的系统网络配置。** 不改系统代理、DNS、路由表、防火墙、IP 转发，也不写 Clash Verge 的配置文件。应用只通过 Clash Verge 内核的运行时 API 调整 `allow-lan` 与 `mode`，退出时自动恢复，并打印系统网络配置前后一致性自检。
+**它是一个完全独立的 App**：自带开源代理内核 mihomo（Clash Verge 用的同一款），启动时作为子进程拉起，关闭时退出。不需要安装 Clash Verge，也不和 Clash Verge 发生任何关系——两者可以同时开着，各用各的，只是订阅链接可以是同一个。
 
-## 功能
+## 它做什么 / 不做什么
 
-- 双击应用打开桌面窗口（macOS 标准窗口，可关闭、可最小化）
-- 菜单栏常驻标准手柄图标，点击弹出同一套图形面板，深浅模式自动着色
-- 开启/关闭与实时监控都在后台线程执行，界面不会卡住
-- 一键「开启加速 / 关闭并恢复」
-- 实时显示 Switch 下载速率（MB/s、Mbps）、连接数、累计下载、当前节点、VPN 出口
-- 内置 Clash Verge 与 Switch 2 两侧的配置指引
-- 关闭时自动恢复 Clash 运行时参数，并自检系统网络配置是否被改动
-- 不常驻端口、不起服务、不改任何系统设置
+| | |
+|---|---|
+| ✅ 自己监听一个端口，Switch 把代理指向这台 Mac 即可走机场节点 | 
+| ✅ 导入机场订阅（Clash 订阅 / base64 节点列表都行），自动选港日新台韩里延迟最低的节点，也可手动切换 |
+| ✅ 实时显示 Switch 的下载速率、连接数、累计下载 |
+| ❌ 不修改系统代理、DNS、路由、防火墙、IP 转发、登录项、launchd |
+| ❌ 不开 TUN、不设系统代理，Mac 自己的流量不经过它 |
+| ❌ 不读写 Clash Verge 的任何配置和运行时状态 |
+| ❌ 不加速联机对战——Switch 联机的 UDP / P2P 不走 HTTP 代理，这个 App 只对下载 / 商店 / 系统更新有效 |
 
-## 下载（推荐 DMG）
+## 下载
 
-去 [Releases](https://github.com/Davieya/switch-booster/releases) 下载 **`SwitchBooster.dmg`**：
+去 [Releases](https://github.com/Davieya/switch-booster/releases) 下载 **`SwitchBooster.dmg`**，把 `SwitchBooster` 拖进「应用程序」。
 
-1. 双击挂载，窗口里有 `SwitchBooster` 和「应用程序」快捷方式
-2. 把 `SwitchBooster` 拖进「应用程序」
-3. 首次打开若被 Gatekeeper 拦截（提示「Apple 无法验证…是否包含可能危害 Mac 安全或泄漏隐私的恶意软件」）：右键 → 打开，或 系统设置 → 隐私与安全性 → 仍要打开
+首次打开会被 Gatekeeper 拦（「Apple 无法验证…」）：本项目没有 Apple 开发者账号，只有 ad-hoc 签名，这是对所有未公证应用的固定提示，不是检测到恶意软件。处理方式：
 
-> **为什么会有这个提示**：本项目没有加入 Apple Developer Program，因此没有 Developer ID 签名、也没有做 Apple 公证（notarization），构建时只做了 ad-hoc 签名（`codesign --sign -`）。Gatekeeper 对所有「未经 Apple 验证的开发者」的应用都会显示这句话，含义是**「无法验证来源」，不是「检测到恶意软件」**。全部源码在仓库里公开，也可以按下面的编译步骤在本地自己构建，得到的是同一份代码。
+- **macOS 15 Sequoia 及以后**：系统设置 → 隐私与安全性 → 拉到底 → 「仍要打开」
+- **macOS 14 及以前**：右键 App → 打开；或同上走系统设置
 
-也提供 `SwitchBooster.app.zip`（解压即用，不拖也能跑）。两种提示不一样，都属正常：
+Release 在 GitHub Actions 的 arm64 runner 上构建，适用 Apple Silicon。Intel Mac 请按下面「从源码构建」自己编译（`build.sh` 会自动选 amd64 内核）。
 
-| 提示 | 含义 | 处理 |
-|---|---|---|
-| Apple 无法验证…恶意软件 | 无 Developer ID / 公证，Apple 没验证过开发者 | 右键 → 打开；或 隐私与安全性 → 仍要打开 |
-| …已损坏，无法打开 | 签名资源不完整，或 quarantine 属性未清除 | 装 DMG 版本；或执行 `xattr -cr` |
+## 使用
 
-```bash
-xattr -cr /Applications/SwitchBooster.app
-```
+### 第一次（只做一次）
 
-- Release 由 GitHub Actions 在 macOS arm64 runner 上构建并做 ad-hoc 签名，适用于 Apple Silicon Mac；Intel Mac 请用下面的源码编译方式。
-- `.app` 本身就是一个文件夹式的 bundle，解压/拖出后已经是完整应用；拖进「应用程序」只是换个存放位置，不是"变成 app"。
+1. 打开 App，粘贴你的**机场订阅链接**——和你在 Clash Verge 里用的是同一个。如果本机装了 Clash Verge Rev，可以直接点「从 Clash Verge 导入」，App 只读取它已保存的订阅链接，不做别的。
+2. 点「保存」。
 
-## 编译
+### 日常
 
-需要 macOS 13+ 与 Xcode / Swift 6（命令行工具即可），无第三方依赖。
+1. 点「一键开启加速」。App 会拉起内核、拉取订阅节点、验证通过后进入「加速中」。
+2. 界面会显示一个大号的**服务器地址**（这台 Mac 的局域网 IP）和**端口**。在 Switch 上：  
+   设置 → 互联网 → 互联网设置 → 选择当前 Wi-Fi → 更改设置 → 代理服务器设置 → 开启 → 填入地址和端口 → 保存 → 连接测试。
+3. Switch 连上后，界面会显示「Switch 已连接」和实时下载速率。
+4. 用完点「关闭并恢复」，或者直接关窗口 / Cmd+Q。App 会停掉内核，并逐项自检显示结果。
+
+Switch 上的代理设置只需填一次。下次开启加速后 IP 和端口不变的话就不用再动。
+
+## 关闭之后，电脑是什么状态
+
+这是本项目最重要的承诺，所以说清楚**能保证什么、会留下什么**：
+
+**能保证，并且每次关闭都会验证：**
+
+- 内核进程已退出
+- 监听端口已关闭
+- 内核 API 的 socket 文件已删除
+- 运行时配置文件已删除
+
+这四项显示在关闭后的「已恢复」卡片里。任何一项没通过会用橙色标出。
+
+**全程不碰的东西：** 系统代理、DNS、路由表、防火墙规则、IP 转发、网络共享、登录项、launchd，以及 Clash Verge 的任何文件和进程。代码里没有任何调用这些的命令（可以直接审查 [ClashClient.swift](Sources/SwitchBooster/ClashClient.swift)、[CoreManager.swift](Sources/SwitchBooster/CoreManager.swift)）。
+
+**会留在电脑上的（只是 App 自己的数据，对电脑运行零影响）：**
+
+- `~/Library/Application Support/SwitchBooster/preferences.json`——你的订阅链接和节点偏好，权限 0600。这是为了让下次打开还能一键。点界面底部的「清除数据」会删掉整个目录。
+- 同目录下的 `sub.yaml`（订阅缓存）和 `mihomo.log`（内核日志，排错用）。
+- 如果 macOS 防火墙是开着的，第一次监听时系统会弹「是否允许传入连接」，点允许后是 **macOS 自己**记一条防火墙例外，不是本 App 写的。防火墙默认关闭，大多数用户不会遇到。
+
+**被强制退出或崩溃也不会留进程：** 内核由一个看门狗脚本包着启动，脚本每秒检查「本 App 是否还活着」，App 一消失（包括 Force Quit、崩溃）就在 1 秒内结束内核并删掉 socket。下次启动时还有一道兜底清理。
+
+### 卸载
+
+把 App 拖进废纸篓不会自动删除上面那个数据目录（macOS 的惯例，Clash Verge 也一样）。想彻底清理，二选一：
+
+1. 卸载前在 App 里点一次「清除数据」，再删 App；
+2. 或者直接删除 `~/Library/Application Support/SwitchBooster` 文件夹。
+
+无论哪种，系统网络设置都不会有任何残留，因为本 App 从未修改过它们。
+
+## 和 Clash Verge 同时使用
+
+很多人平时用 Clash Verge 给 Mac 自己上网。两者完全独立：不同端口（默认 17897 vs 7897）、不同 socket、不同配置目录。Clash Verge 开不开、什么模式、开不开 TUN，都不影响本 App。
+
+两边可以同时开着：Mac 自己的流量只经过 Clash Verge，Switch 的流量只经过本 App，不会出现代理套代理。
+
+如果 Clash Verge 开了 **TUN 模式**：本 App 生成的内核配置会绑定物理网卡出站（`interface-name`），绕开 TUN 的路由，避免代理套代理。
+
+**注意流量额度**：Switch 走的是你机场套餐里的节点，下载一个 10 GB 的游戏就消耗 10 GB 额度。两个 App 用同一个订阅、从同一个 IP 连出去，机场一般算作一台设备。
+
+## 从源码构建
+
+需要 macOS 13+ 与 Xcode / Swift 6 命令行工具，无第三方 Swift 依赖。
 
 ```bash
 git clone https://github.com/Davieya/switch-booster.git
@@ -49,97 +96,75 @@ cd switch-booster
 ./build.sh
 ```
 
-生成 `SwitchBooster.app`，双击运行或拖进「应用程序」文件夹。
+`build.sh` 做三件事：`swift build`；下载固定版本（v1.19.36，sha256 校验）的 mihomo 内核到 `.build/mihomo/`；打包并 ad-hoc 签名成 `SwitchBooster.app`。
 
-## 使用
+> 国内网络从 GitHub 下载内核可能很慢。可以自己下载 `mihomo-darwin-arm64-v1.19.36.gz`（或 amd64-compatible 版），解压后重命名为 `.build/mihomo/mihomo` 并 `chmod +x`，`build.sh` 检测到文件存在就会跳过下载。
 
-### 首次配置（只需一次）
+构建完可以跑一遍无界面自测，验证内核管理逻辑（生成配置 → 启动 → API 就绪 → 拉订阅 → 停止 → 四项恢复检查）：
 
-**Clash Verge 侧**
-
-1. 设置里打开「允许局域网连接 / Allow LAN」
-2. 混合端口 Mixed Port = `7897`
-3. 模式选「全局 / Global」，节点建议香港或日本
-4. 不需要开 TUN 模式，不需要动 macOS 系统代理
-
-**Switch 2 侧**
-
-1. 设置 → 网络 → 网络设置 → 选当前 WiFi → 更改设置
-2. 代理服务器设置（Proxy Settings）→ 启用
-   - 服务器：`192.168.0.10`（你的 Mac 局域网 IP）
-   - 端口：`7897`
-3. DNS 设置：自动（或 `119.29.29.29` / `180.76.76.76`）
-4. 保存 → 连接测试
-
-前提：Switch 与 Mac 在同一 WiFi，IP 属于同一网段（`192.168.0.x`）。
-
-### 日常使用
-
-双击应用打开窗口，或点菜单栏图标弹出面板 →「一键开启加速」。应用会在必要时启动 Clash Verge、把运行时参数切到 `allow-lan=true` / `global`，然后每 2 秒刷新速率；面板会依次提示「正在准备… / 正在启动 Clash Verge… / 加速已开启」。
-
-关掉窗口后再双击应用（或点 Dock 图标）会重新显示同一个窗口。
-
-用完点「关闭并恢复」，或直接退出应用（退出时自动恢复）。想彻底停用加速，在 Switch 里把 Proxy Settings 关掉即可 —— 应用无法、也不会去改设备或系统网络设置。
+```bash
+SwitchBooster.app/Contents/MacOS/SwitchBooster --selftest                      # 无效订阅，验证失败路径
+SwitchBooster.app/Contents/MacOS/SwitchBooster --selftest https://你的订阅地址   # 真实订阅，验证成功路径
+```
 
 ## 原理
 
 ```
-Switch 2 ──HTTP 代理──> Mac:7897 (Clash Verge mixed-port)
-                          │  按 Clash 自己的规则/全局模式分流
-                          └──> 代理节点 ──> 任天堂 CDN (Akamai)
+Switch ──HTTP 代理──> Mac:17897 ──┐
+                                  ├─ mihomo 内核（本 App 的子进程）
+Mac 自己的流量 ──✗ 不经过──>       ┘──> 机场节点 ──> 任天堂 CDN
 ```
 
-Switch 的下载域名 `atum.*.d4c.srv.nintendo.net` 会 CNAME 到 Akamai。国内直连这些境外节点延迟高、晚高峰拥塞；改 DNS 只能换 CDN 落点，收益有限。让流量走一条好的代理线路才是关键，而 Switch 2 原生支持 HTTP 代理，所以不需要在 Mac 上开 NAT、TUN 全局路由或改系统代理。
+内核配置由 App 在运行时生成（见 `CoreManager.writeConfig`），核心是：`allow-lan: true` 对局域网开放；`proxy-providers` 直接吃机场订阅；一个 `url-test` 组在港日新台韩节点里自动选延迟最低的，外面套一个 `select` 组让用户手动覆盖；`MATCH,Switch` 把进来的流量全部交给这个组。不使用 GEOIP 规则，所以不需要 geo 数据文件。
 
-应用通过 Clash Verge 的 Unix socket API 读取状态与连接数据：
+App 与内核之间通过 Unix socket 上的 HTTP API 通信（`/connections` 读速率、`/proxies` 切节点、`/providers/proxies` 验证订阅）。这个 socket 不需要 secret——mihomo 对 Unix socket 不做鉴权，文件本身放在用户私有的临时目录里。
 
-| 用途 | 接口 |
-|---|---|
-| 运行时配置 | `GET /configs`、`PATCH /configs` |
-| 实时连接与累计下载 | `GET /connections` |
-| 内核存活 | `GET /version` |
+## 常见问题
 
-带宽 = 两次 `/connections` 采样中，来源 IP 为局域网设备的连接 `download` 累计字节差值 ÷ 采样间隔。系统网络配置快照只读采集自 `scutil --proxy`、`route -n get default`、`networksetup -getdnsservers`、`sysctl`。
+**开启后提示「订阅里没有拉到任何节点」**
+订阅链接不对、机场服务器暂时不可达，或者机场限制了访问来源。检查链接后点「修改订阅」重新粘贴。
+
+**Switch 上连接测试失败**
+Switch 是直接连 Mac 的局域网 IP 的，所以按顺序检查：
+1. Switch 和 Mac 连的是**同一个 Wi-Fi**（不能是访客网络——访客网络通常是另一个网段，而且默认开着 AP 隔离）；
+2. 路由器没开 **AP 隔离**（也叫「客户端隔离 / 无线隔离」）——它禁止无线设备互访，Switch 能上网但「看不见」Mac；
+3. Switch 上填的 IP 和端口与界面显示的一致；
+4. macOS 防火墙允许了内核的传入连接。
+
+**Mac 的 IP 变了怎么办**
+Switch 上的代理地址是手填的，App 无法替你改 Switch 的设置，只能在界面提醒（开启中每 2 秒检测；下次启动时也会和上次填的 IP 比对）。根治办法是在路由器里给这台 Mac 做 **DHCP 静态绑定**（路由器后台一般叫「静态 IP / IP 保留 / 地址保留」），之后 IP 不再变化，Switch 上填一次即可。
+
+**端口不是 17897**
+默认 17897。如果被别的程序占用，App 会自动往后找空闲端口并在界面上显示——以界面显示的为准填到 Switch 里。
+
+**关了加速之后 Switch 还能上网吗**
+不能（除非你关掉 Switch 上的代理设置）。这是预期行为：关掉加速 = Mac 上不再有任何代理服务。
+
+**Intel Mac 能用吗**
+需要自己从源码构建。`build.sh` 会按 `uname -m` 选对应的内核。
 
 ## 项目结构
 
 ```
 Package.swift                  SwiftPM 清单
-build.sh                       编译并打包成 .app
-Resources/Info.plist          应用配置（regular 激活策略、版本号）
+build.sh                       编译 + 下载内核 + 打包 .app
+Resources/Info.plist           应用配置
 Resources/AppIcon.icns         应用图标
-tools/make_icon.swift          应用图标生成脚本（菜单栏用系统 SF Symbol）
+tools/make_icon.swift          图标生成脚本
 Sources/SwitchBooster/
-  main.swift                   入口、NSStatusItem、NSPopover、NSWindow
+  main.swift                   入口、主菜单、关窗口即退出；--selftest 自测
   ContentView.swift            SwiftUI 界面
-  Booster.swift                开启/关闭/监控逻辑
-  ClashClient.swift            Unix socket API 封装
-  SystemConfig.swift           只读系统网络配置快照与自检
+  Booster.swift                状态机：开启 / 关闭 / 监控 / Switch 检测
+  CoreManager.swift            内核子进程管理（含看门狗）、配置生成、恢复自检
+  ClashClient.swift            内核 Unix socket API 封装
+  NetworkInfo.swift            只读获取本机 IP / 网卡
+  Preferences.swift            订阅与偏好的本机存储；从 Clash Verge 只读导入
+design/
+  mockup.html                 界面设计稿（全部状态）
+  design-spec.md              设计规范：色板、字号、组件、文案、交互规则
+  png/                        设计稿导出图
 ```
 
-## 常见问题
+## 许可证
 
-**按 ⌘Q 退不出去**
-纯代码 AppKit 应用默认没有主菜单，⌘Q 的快捷键绑定来自应用菜单里的「退出」项，主菜单缺失时系统不会把 ⌘Q 映射到 `terminate:`。v1.0.6 起已手动创建主菜单（含「关于」「退出 Switch Booster」「窗口」菜单），⌘Q 可正常退出并自动恢复 Clash 运行时参数。
-
-**「Apple 无法验证 SwitchBooster.app 是否包含可能危害 Mac 安全或泄漏隐私的恶意软件」是中毒了吗**
-不是。这是 Gatekeeper 对未公证应用的固定措辞，含义是「Apple 没有验证过这个开发者」，不是「扫描出了恶意软件」。本项目无 Developer ID 签名、无 Apple 公证，只有 ad-hoc 签名。想跳过提示：右键 → 打开；或 系统设置 → 隐私与安全性 → 仍要打开；或执行 `xattr -cr /Applications/SwitchBooster.app` 移除 quarantine 属性。不放心可以直接看源码，或本地 `./build.sh` 自行编译。
-
-**面板显示「Clash Verge 未就绪，请手动打开后重试」**
-应用会自动发现 Clash Verge 内核的 Unix socket：先读 `clash-verge.yaml` 里的 `external-controller-unix`，再试系统临时目录 `NSTemporaryDirectory()/verge-mihomo.sock`，最后才是旧版的 `/tmp/verge/verge-mihomo.sock`，并且只接受能真实响应 `/version` 的 socket（不会误选残留的死 socket）。新版 Clash Verge Rev 已改用临时目录路径，旧版写死 `/tmp/verge` 会导致一直显示未就绪，v1.0.5 起已修复。
-
-**面板显示「Clash Verge 未运行」**
-应用会自动 `open -a "Clash Verge"` 启动它；若路径不是 `/Applications/Clash Verge.app`，改 `ClashClient.swift` 里的 `appPath`。
-
-**混合端口不是 7897**
-改 `ClashClient.swift` 的 `mixedPort`，并同步 Switch 里的端口。
-
-**Switch 显示连不上网**
-确认 Switch 与 Mac 同网段、Mac 防火墙允许 Clash Verge 接受传入连接、Clash Verge 已打开 Allow LAN。
-
-**关闭后为什么 Switch 还能用代理**
-应用只恢复 Mac 侧运行状态；如果你启动应用前 Clash Verge 本来就是 `allow-lan=true` / `global`，它会按「恢复启动前状态」的定义保持原样。想彻底断掉，在 Switch 上关闭 Proxy Settings。
-
-## License
-
-MIT
+本 App 代码以 MIT 许可发布。打包进去的 [mihomo](https://github.com/MetaCubeX/mihomo) 内核以 GPL-3.0 许可发布，其源码见上游仓库；分发本 App 时请保留此声明。

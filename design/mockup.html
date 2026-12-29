@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Switch Booster v2 · 界面设计稿</title>
+<style>
+  :root {
+    --brand-a: #4D8FFF;
+    --brand-b: #965CF5;
+    --accent: #5C80FA;
+    --green: #34C759;
+    --orange: #FF9500;
+    --red: #FF3B30;
+    --text: #1D1D1F;
+    --secondary: #6E6E73;
+    --card: rgba(0,0,0,0.045);
+    --card2: rgba(0,0,0,0.035);
+    --stroke: rgba(0,0,0,0.07);
+    --sep: rgba(0,0,0,0.09);
+  }
+  * { box-sizing: border-box; -webkit-font-smoothing: antialiased; }
+  html, body { margin: 0; background: #E9E9EE; }
+  body {
+    font-family: -apple-system, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+    color: var(--text);
+    padding: 28px;
+  }
+  .grid { display: grid; grid-template-columns: repeat(3, 460px); gap: 36px 32px; align-items: start; }
+  .cell .cap { font-size: 13px; font-weight: 600; color: #3a3a3c; margin: 0 0 10px 2px; }
+  .cell .cap small { font-weight: 400; color: var(--secondary); margin-left: 8px; font-size: 12px; }
+
+  /* ---------- 窗口 ---------- */
+  .win {
+    width: 440px; background: #FFFFFF; border-radius: 10px; overflow: hidden;
+    box-shadow: 0 0 0 1px rgba(0,0,0,0.12), 0 18px 40px rgba(0,0,0,0.18);
+  }
+  .titlebar {
+    height: 28px; display: flex; align-items: center; padding: 0 12px; gap: 8px;
+    background: linear-gradient(#F6F6F6, #ECECEC); border-bottom: 1px solid var(--sep);
+    position: relative;
+  }
+  .lights { display: flex; gap: 8px; }
+  .lights i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+  .lights i:nth-child(1) { background: #FF5F57; } .lights i:nth-child(2) { background: #FEBC2E; } .lights i:nth-child(3) { background: #28C840; }
+  .titlebar b { position: absolute; left: 0; right: 0; text-align: center; font-size: 13px; font-weight: 600; color: #3a3a3c; }
+  .body { padding: 0 0 14px; }
+
+  /* ---------- Hero ---------- */
+  .hero {
+    height: 88px; background: linear-gradient(135deg, var(--brand-a), var(--brand-b));
+    display: flex; align-items: center; padding: 0 16px; gap: 12px;
+  }
+  .appicon {
+    width: 46px; height: 46px; border-radius: 10px; background: rgba(255,255,255,0.18);
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 3px 6px rgba(0,0,0,0.18);
+  }
+  .appicon svg { width: 28px; height: 28px; fill: #fff; }
+  .hero h1 { margin: 0; font-size: 20px; line-height: 24px; font-weight: 700; color: #fff; }
+  .hero p { margin: 2px 0 0; font-size: 11px; color: rgba(255,255,255,0.85); }
+  .hero .sp { flex: 1; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; border-radius: 999px;
+    background: rgba(255,255,255,0.18); font-size: 11px; font-weight: 500; color: #fff;
+  }
+  .pill i { width: 7px; height: 7px; border-radius: 50%; background: rgba(255,255,255,0.55); display: block; }
+  .pill.on i { background: var(--green); }
+  .pill.busy i { background: #FEBC2E; }
+
+  /* ---------- 通用 ---------- */
+  .content { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+  .card { background: var(--card); border-radius: 12px; padding: 14px; }
+  .card.flat { background: var(--card2); padding: 12px; }
+  .badges { display: flex; gap: 7px; }
+  .badge {
+    font-size: 11px; font-weight: 500; padding: 4px 8px; border-radius: 999px; line-height: 14px;
+    background: rgba(0,0,0,0.07); color: var(--secondary);
+  }
+  .badge.ok { background: rgba(52,199,89,0.14); color: #248A3D; }
+  .badge.warn { background: rgba(255,149,0,0.14); color: #C93400; }
+
+  .btn {
+    height: 40px; border-radius: 8px; display: flex; align-items: center; justify-content: center; gap: 8px;
+    font-size: 14px; font-weight: 600; color: #fff;
+    background: var(--accent); box-shadow: 0 1px 2px rgba(0,0,0,0.15);
+  }
+  .btn.stop { background: var(--orange); }
+  .btn.disabled { background: #B9C2F5; color: #fff; box-shadow: none; }
+  .btn.secondary {
+    background: rgba(0,0,0,0.05); color: var(--text); box-shadow: 0 0 0 1px rgba(0,0,0,0.1) inset; height: 30px; font-size: 13px; font-weight: 500;
+  }
+  .btn .ic { width: 16px; height: 16px; display: inline-block; }
+  .msg { font-size: 11px; color: var(--secondary); text-align: center; line-height: 15px; margin-top: -6px; }
+  .msg.err { color: #C93400; }
+
+  .h2 { font-size: 13px; font-weight: 600; margin: 0 0 8px; display: flex; align-items: center; gap: 6px; }
+  .p { font-size: 13px; line-height: 18px; color: var(--secondary); margin: 0 0 10px; }
+  .small { font-size: 11px; line-height: 15px; color: var(--secondary); }
+  .tiny { font-size: 11px; line-height: 15px; color: var(--secondary); opacity: 0.9; }
+
+  input.field {
+    width: 100%; height: 30px; border-radius: 6px; border: 1px solid rgba(0,0,0,0.15);
+    background: #fff; padding: 0 9px; font-size: 13px; color: var(--text); margin-bottom: 10px;
+    font-family: inherit; box-shadow: 0 1px 1px rgba(0,0,0,0.04);
+  }
+  input.field::placeholder { color: #A1A1A6; }
+  .sep { height: 1px; background: var(--sep); margin: 12px 0; }
+  .importrow {
+    display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border-radius: 6px;
+    background: rgba(0,0,0,0.05); font-size: 13px; margin-top: 6px;
+  }
+  .importrow .lk { color: var(--accent); font-weight: 600; }
+
+  /* ---------- 指引 ---------- */
+  .steps { font-size: 13px; line-height: 20px; color: var(--secondary); margin: 0 0 10px; }
+  .ipbox { display: flex; gap: 12px; background: rgba(92,128,250,0.08); border-radius: 10px; padding: 12px; }
+  .ipbox > div { flex: 1; }
+  .ipbox label { font-size: 11px; color: var(--secondary); display: block; margin-bottom: 2px; }
+  .ipbox b { font-size: 22px; font-weight: 700; color: var(--accent); font-family: ui-rounded, -apple-system, sans-serif; letter-spacing: 0.2px; }
+  .collapsed { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  .collapsed .ok { color: #248A3D; font-weight: 600; }
+  .collapsed .sp { flex: 1; }
+  .collapsed .chev { color: var(--secondary); font-size: 13px; }
+
+  /* ---------- 速率 ---------- */
+  .speed .top { display: flex; justify-content: space-between; font-size: 11px; color: var(--secondary); margin-bottom: 6px; }
+  .speed .top .l { display: flex; align-items: center; gap: 5px; }
+  .speed .val { display: flex; align-items: baseline; }
+  .num { font-size: 36px; font-weight: 700; font-family: ui-rounded, -apple-system, sans-serif; letter-spacing: -0.5px; line-height: 40px; font-variant-numeric: tabular-nums; }
+  .unit { font-size: 13px; color: var(--secondary); margin-left: 6px; }
+  .mbps { font-size: 13px; font-weight: 500; color: var(--accent); margin-left: auto; }
+  .bar { height: 6px; border-radius: 3px; background: rgba(0,0,0,0.08); margin: 10px 0 8px; overflow: hidden; }
+  .bar i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, var(--brand-a), var(--brand-b)); }
+
+  /* ---------- 明细 ---------- */
+  .row { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 3px 0; }
+  .row .k { width: 72px; font-size: 11px; color: var(--secondary); }
+  .row .v { color: var(--text); font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; }
+  .picker {
+    flex: 1; height: 26px; border-radius: 6px; background: linear-gradient(#fff, #F4F4F4);
+    box-shadow: 0 0 0 1px rgba(0,0,0,0.12); display: flex; align-items: center; padding: 0 8px; gap: 6px; font-size: 13px;
+  }
+  .picker .sp { flex: 1; } .picker .chev { color: #8E8E93; font-size: 11px; }
+  .picker.chip { display: inline-flex; width: auto; padding: 0 7px; height: 20px; font-size: 11px; color: #fff; background: var(--accent); box-shadow: none; border-radius: 5px; font-weight: 500; }
+  .picker.chip + .nm { font-size: 13px; }
+
+  /* ---------- 自检 ---------- */
+  .check .h { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: #248A3D; margin-bottom: 6px; }
+  .check .line { font-size: 11px; color: var(--secondary); line-height: 16px; }
+  .check .line b { color: #248A3D; font-weight: 600; }
+  .check .foot { font-size: 11px; color: var(--secondary); margin-top: 6px; opacity: 0.9; }
+
+  /* ---------- 错误 ---------- */
+  .errcard { background: rgba(255,149,0,0.10); border-radius: 12px; padding: 12px 14px; }
+  .errcard .h { font-size: 13px; font-weight: 600; color: #C93400; display: flex; gap: 6px; align-items: center; margin-bottom: 4px; }
+  .errcard .p { margin: 0 0 10px; }
+
+  /* ---------- 底栏 ---------- */
+  .footer { display: flex; align-items: center; gap: 14px; padding: 4px 2px 0; font-size: 11px; }
+  .footer .lnk { color: var(--accent); }
+  .footer .lnk.dim { color: #A1A1A6; }
+  .footer .sp { flex: 1; }
+
+  /* ---------- 弹窗 ---------- */
+  .sheetwrap { position: relative; }
+  .overlay { position: absolute; inset: 0; background: rgba(0,0,0,0.12); }
+  .alert {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%); width: 260px;
+    background: rgba(246,246,246,0.98); border-radius: 10px; box-shadow: 0 0 0 1px rgba(0,0,0,0.1), 0 20px 50px rgba(0,0,0,0.3);
+    padding: 16px; text-align: center;
+  }
+  .alert .ic { font-size: 28px; line-height: 32px; margin-bottom: 6px; color: var(--orange); }
+  .alert h3 { margin: 0 0 6px; font-size: 13px; font-weight: 700; }
+  .alert p { margin: 0 0 14px; font-size: 11px; color: var(--secondary); line-height: 15px; }
+  .alert .btns { display: flex; gap: 8px; justify-content: center; }
+  .alert .btns span { padding: 4px 12px; border-radius: 6px; font-size: 13px; font-weight: 500; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,0.12); }
+  .alert .btns span.red { background: var(--red); color: #fff; box-shadow: none; }
+
+  .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.4); border-top-color: #fff; display: inline-block; }
+</style>
+</head>
+<body>
+<div class="grid" id="grid">
+
+<!-- ============ A 首次设置 ============ -->
+<div class="cell" data-state="A" data-h="760">
+  <p class="cap">A · 首次设置<small>无订阅时</small></p>
+  <div class="win">
+    <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div><b>Switch Booster</b></div>
+    <div class="hero">
+      <div class="appicon"><svg viewBox="0 0 24 24"><path d="M7.2 6h9.6c2.6 0 4.9 1.7 5.7 4.2l1 3.1c.5 1.6-.4 3.3-2 3.8-1.2.4-2.5 0-3.3-1l-1.5-1.9H7.3l-1.5 1.9c-1 1.3-2.9 1.5-4.2.5-.9-.8-1.3-2.1-.9-3.3l1-3.1C2.3 7.7 4.6 6 7.2 6zm1.3 2.5a1 1 0 0 0-1 1v.9h-.9a1 1 0 1 0 0 2h.9v.9a1 1 0 1 0 2 0v-.9h.9a1 1 0 1 0 0-2h-.9v-.9a1 1 0 0 0-1-1zm7.5.3a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2zm-2.4 2.4a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2z"/></svg></div>
+      <div><h1>Switch Booster</h1><p>让 Switch 的下载走你自己的机场节点</p></div>
+      <div class="sp"></div><span class="pill"><i></i>未开启</span>
+    </div>
+    <div class="content">
+      <div class="card">
+        <div class="h2">第一次使用，需要一个机场订阅</div>
+        <p class="p">加速靠的是你购买的 VPN 套餐里的节点。把订阅链接贴到下面即可——它和你在 Clash Verge 里用的是同一个链接，两边各用各的，互不影响。</p>
+        <input class="field" placeholder="https://…  机场提供的订阅链接" value="">
+        <div class="btn">保存</div>
+        <div class="sep"></div>
+        <div class="small">或者从 Clash Verge 里导入 <span style="opacity:.7">（只读取已保存的订阅链接，不做别的）</span></div>
+        <div class="importrow">🔗 <span class="lk">🇭🇰 我的机场</span></div>
+        <div class="importrow">🔗 <span class="lk">备用线路 B</span></div>
+        <p class="tiny" style="margin:10px 0 0">订阅链接只保存在本机 ~/Library/Application Support/SwitchBooster（权限仅本人可读），不会上传到任何地方。</p>
+      </div>
+      <div class="footer"><span class="sp"></span><span class="lnk">退出</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ B 待机 ============ -->
+<div class="cell" data-state="B" data-h="520">
+  <p class="cap">B · 待机<small>已保存订阅，未开启</small></p>
+  <div class="win">
+    <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div><b>Switch Booster</b></div>
+    <div class="hero">
+      <div class="appicon"><svg viewBox="0 0 24 24"><path d="M7.2 6h9.6c2.6 0 4.9 1.7 5.7 4.2l1 3.1c.5 1.6-.4 3.3-2 3.8-1.2.4-2.5 0-3.3-1l-1.5-1.9H7.3l-1.5 1.9c-1 1.3-2.9 1.5-4.2.5-.9-.8-1.3-2.1-.9-3.3l1-3.1C2.3 7.7 4.6 6 7.2 6zm1.3 2.5a1 1 0 0 0-1 1v.9h-.9a1 1 0 1 0 0 2h.9v.9a1 1 0 1 0 2 0v-.9h.9a1 1 0 1 0 0-2h-.9v-.9a1 1 0 0 0-1-1zm7.5.3a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2zm-2.4 2.4a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2z"/></svg></div>
+      <div><h1>Switch Booster</h1><p>让 Switch 的下载走你自己的机场节点</p></div>
+      <div class="sp"></div><span class="pill"><i></i>未开启</span>
+    </div>
+    <div class="content">
+      <div class="badges"><span class="badge">内核 未运行</span></div>
+      <div class="btn"><span class="ic">⚡</span>一键开启加速</div>
+      <div class="msg">准备就绪</div>
+      <div class="footer"><span class="lnk">修改订阅</span><span class="sp"></span><span class="lnk">清除数据</span><span class="lnk">退出</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ C 启动中 ============ -->
+<div class="cell" data-state="C" data-h="540">
+  <p class="cap">C · 启动中<small>1–10 秒，按钮禁用</small></p>
+  <div class="win">
+    <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div><b>Switch Booster</b></div>
+    <div class="hero">
+      <div class="appicon"><svg viewBox="0 0 24 24"><path d="M7.2 6h9.6c2.6 0 4.9 1.7 5.7 4.2l1 3.1c.5 1.6-.4 3.3-2 3.8-1.2.4-2.5 0-3.3-1l-1.5-1.9H7.3l-1.5 1.9c-1 1.3-2.9 1.5-4.2.5-.9-.8-1.3-2.1-.9-3.3l1-3.1C2.3 7.7 4.6 6 7.2 6zm1.3 2.5a1 1 0 0 0-1 1v.9h-.9a1 1 0 1 0 0 2h.9v.9a1 1 0 1 0 2 0v-.9h.9a1 1 0 1 0 0-2h-.9v-.9a1 1 0 0 0-1-1zm7.5.3a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2zm-2.4 2.4a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2z"/></svg></div>
+      <div><h1>Switch Booster</h1><p>让 Switch 的下载走你自己的机场节点</p></div>
+      <div class="sp"></div><span class="pill busy"><i></i>启动中</span>
+    </div>
+    <div class="content">
+      <div class="badges"><span class="badge ok">内核 运行中</span><span class="badge ok">0.0.0.0:17897</span></div>
+      <div class="btn disabled"><span class="spin"></span>正在开启…</div>
+      <div class="msg">正在拉取订阅节点…</div>
+      <div class="footer"><span class="sp"></span><span class="lnk dim">清除数据</span><span class="lnk">退出</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ D1 加速中 · 未连接 ============ -->
+<div class="cell" data-state="D1" data-h="1000">
+  <p class="cap">D1 · 加速中<small>Switch 尚未连上，指引展开</small></p>
+  <div class="win">
+    <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div><b>Switch Booster</b></div>
+    <div class="hero">
+      <div class="appicon"><svg viewBox="0 0 24 24"><path d="M7.2 6h9.6c2.6 0 4.9 1.7 5.7 4.2l1 3.1c.5 1.6-.4 3.3-2 3.8-1.2.4-2.5 0-3.3-1l-1.5-1.9H7.3l-1.5 1.9c-1 1.3-2.9 1.5-4.2.5-.9-.8-1.3-2.1-.9-3.3l1-3.1C2.3 7.7 4.6 6 7.2 6zm1.3 2.5a1 1 0 0 0-1 1v.9h-.9a1 1 0 1 0 0 2h.9v.9a1 1 0 1 0 2 0v-.9h.9a1 1 0 1 0 0-2h-.9v-.9a1 1 0 0 0-1-1zm7.5.3a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2zm-2.4 2.4a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2z"/></svg></div>
+      <div><h1>Switch Booster</h1><p>让 Switch 的下载走你自己的机场节点</p></div>
+      <div class="sp"></div><span class="pill on"><i></i>加速中</span>
+    </div>
+    <div class="content">
+      <div class="badges"><span class="badge ok">内核 运行中</span><span class="badge ok">0.0.0.0:17897</span><span class="badge">Switch 未连接</span></div>
+      <div class="btn stop"><span class="ic">■</span>关闭并恢复</div>
+      <div class="msg">加速已开启。按下方指引在 Switch 上填一次代理地址即可</div>
+
+      <div class="card">
+        <div class="h2">🎮 在 Switch 上设置代理 <span class="small" style="font-weight:400">只需做一次</span></div>
+        <div class="steps">
+          1. 设置 → 互联网 → 互联网设置 → 选择当前 Wi-Fi → 更改设置<br>
+          2. 「代理服务器设置」改为开启<br>
+          3. 填入下面的地址和端口<br>
+          4. 保存 → 连接测试
+        </div>
+        <div class="ipbox">
+          <div><label>服务器地址（这台 Mac）</label><b>192.168.0.72</b></div>
+          <div><label>端口</label><b>17897</b></div>
+        </div>
+        <p class="tiny" style="margin:10px 0 0">Switch 必须和这台 Mac 在同一个 Wi-Fi 下。关闭加速后 Switch 的连接测试会失败，属正常现象；下次开启后无需重新填写。</p>
+      </div>
+
+      <div class="card speed">
+        <div class="top"><span class="l">↓ Switch 实时下载</span><span>0 条连接</span></div>
+        <div class="val"><span class="num">0.00</span><span class="unit">MB/s</span><span class="mbps">0.0 Mbps</span></div>
+        <div class="bar"><i style="width:0%"></i></div>
+        <div class="small">本次累计下载 0 MB</div>
+      </div>
+
+      <div class="card flat">
+        <div class="row"><span class="k">节点</span><div class="picker"><span class="chip">Auto</span><span class="nm">自动选择</span><span class="sp"></span><span class="chev">▾</span></div></div>
+        <div class="row"><span class="k">Switch IP</span><span class="v" style="color:#A1A1A6">未检测到</span></div>
+        <div class="row"><span class="k">出口 IP</span><span class="v" style="color:#A1A1A6">—</span></div>
+      </div>
+
+      <div class="footer"><span class="sp"></span><span class="lnk dim">清除数据</span><span class="lnk">退出</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ D2 加速中 · 已连接 ============ -->
+<div class="cell" data-state="D2" data-h="860">
+  <p class="cap">D2 · 加速中<small>Switch 已连接，指引自动折叠</small></p>
+  <div class="win">
+    <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div><b>Switch Booster</b></div>
+    <div class="hero">
+      <div class="appicon"><svg viewBox="0 0 24 24"><path d="M7.2 6h9.6c2.6 0 4.9 1.7 5.7 4.2l1 3.1c.5 1.6-.4 3.3-2 3.8-1.2.4-2.5 0-3.3-1l-1.5-1.9H7.3l-1.5 1.9c-1 1.3-2.9 1.5-4.2.5-.9-.8-1.3-2.1-.9-3.3l1-3.1C2.3 7.7 4.6 6 7.2 6zm1.3 2.5a1 1 0 0 0-1 1v.9h-.9a1 1 0 1 0 0 2h.9v.9a1 1 0 1 0 2 0v-.9h.9a1 1 0 1 0 0-2h-.9v-.9a1 1 0 0 0-1-1zm7.5.3a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2zm-2.4 2.4a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2z"/></svg></div>
+      <div><h1>Switch Booster</h1><p>让 Switch 的下载走你自己的机场节点</p></div>
+      <div class="sp"></div><span class="pill on"><i></i>加速中</span>
+    </div>
+    <div class="content">
+      <div class="badges"><span class="badge ok">内核 运行中</span><span class="badge ok">0.0.0.0:17897</span><span class="badge ok">Switch 已连接</span></div>
+      <div class="btn stop"><span class="ic">■</span>关闭并恢复</div>
+
+      <div class="card flat collapsed">
+        <span class="ok">✓ Switch 已连接</span><span>192.168.1.23</span>
+        <span class="sp"></span><span class="small">代理地址 192.168.0.72:17897</span><span class="chev">›</span>
+      </div>
+
+      <div class="card speed">
+        <div class="top"><span class="l">↓ Switch 实时下载</span><span>6 条连接</span></div>
+        <div class="val"><span class="num">8.42</span><span class="unit">MB/s</span><span class="mbps">70.6 Mbps</span></div>
+        <div class="bar"><i style="width:70%"></i></div>
+        <div class="small">本次累计下载 1,284 MB</div>
+      </div>
+
+      <div class="card flat">
+        <div class="row"><span class="k">节点</span><div class="picker"><span class="chip">Auto</span><span class="nm">🇭🇰 香港 01</span><span class="sp"></span><span class="chev">▾</span></div></div>
+        <div class="row"><span class="k">Switch IP</span><span class="v">192.168.1.23</span></div>
+        <div class="row"><span class="k">出口 IP</span><span class="v">103.152.78.14</span></div>
+      </div>
+
+      <div class="footer"><span class="sp"></span><span class="lnk dim">清除数据</span><span class="lnk">退出</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ E 关闭后 ============ -->
+<div class="cell" data-state="E" data-h="700">
+  <p class="cap">E · 关闭后<small>四项自检结果常驻显示</small></p>
+  <div class="win">
+    <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div><b>Switch Booster</b></div>
+    <div class="hero">
+      <div class="appicon"><svg viewBox="0 0 24 24"><path d="M7.2 6h9.6c2.6 0 4.9 1.7 5.7 4.2l1 3.1c.5 1.6-.4 3.3-2 3.8-1.2.4-2.5 0-3.3-1l-1.5-1.9H7.3l-1.5 1.9c-1 1.3-2.9 1.5-4.2.5-.9-.8-1.3-2.1-.9-3.3l1-3.1C2.3 7.7 4.6 6 7.2 6zm1.3 2.5a1 1 0 0 0-1 1v.9h-.9a1 1 0 1 0 0 2h.9v.9a1 1 0 1 0 2 0v-.9h.9a1 1 0 1 0 0-2h-.9v-.9a1 1 0 0 0-1-1zm7.5.3a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2zm-2.4 2.4a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2z"/></svg></div>
+      <div><h1>Switch Booster</h1><p>让 Switch 的下载走你自己的机场节点</p></div>
+      <div class="sp"></div><span class="pill"><i></i>未开启</span>
+    </div>
+    <div class="content">
+      <div class="badges"><span class="badge">内核 未运行</span></div>
+      <div class="btn"><span class="ic">⚡</span>一键开启加速</div>
+      <div class="msg">已关闭。电脑已恢复到开启前的状态</div>
+      <div class="card flat check">
+        <div class="h">🛡 已恢复：电脑回到开启前的状态</div>
+        <div class="line"><b>✓</b> 内核进程已退出</div>
+        <div class="line"><b>✓</b> 监听端口 17897 已关闭</div>
+        <div class="line"><b>✓</b> 内核 API socket 已删除</div>
+        <div class="line"><b>✓</b> 运行时配置已删除</div>
+        <div class="foot">本 App 不修改系统代理、DNS、路由、防火墙，也不碰 Clash Verge。</div>
+      </div>
+      <div class="footer"><span class="lnk">修改订阅</span><span class="sp"></span><span class="lnk">清除数据</span><span class="lnk">退出</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ F 错误 ============ -->
+<div class="cell" data-state="F" data-h="620">
+  <p class="cap">F · 开启失败<small>订阅无效 / 机场不可达</small></p>
+  <div class="win">
+    <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div><b>Switch Booster</b></div>
+    <div class="hero">
+      <div class="appicon"><svg viewBox="0 0 24 24"><path d="M7.2 6h9.6c2.6 0 4.9 1.7 5.7 4.2l1 3.1c.5 1.6-.4 3.3-2 3.8-1.2.4-2.5 0-3.3-1l-1.5-1.9H7.3l-1.5 1.9c-1 1.3-2.9 1.5-4.2.5-.9-.8-1.3-2.1-.9-3.3l1-3.1C2.3 7.7 4.6 6 7.2 6zm1.3 2.5a1 1 0 0 0-1 1v.9h-.9a1 1 0 1 0 0 2h.9v.9a1 1 0 1 0 2 0v-.9h.9a1 1 0 1 0 0-2h-.9v-.9a1 1 0 0 0-1-1zm7.5.3a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2zm-2.4 2.4a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2z"/></svg></div>
+      <div><h1>Switch Booster</h1><p>让 Switch 的下载走你自己的机场节点</p></div>
+      <div class="sp"></div><span class="pill"><i></i>未开启</span>
+    </div>
+    <div class="content">
+      <div class="badges"><span class="badge">内核 未运行</span></div>
+      <div class="btn"><span class="ic">⚡</span>一键开启加速</div>
+      <div class="errcard">
+        <div class="h">⚠ 订阅里没有拉到任何节点</div>
+        <p class="p">请检查订阅链接是否正确、机场服务器是否可访问。</p>
+        <div class="btn secondary" style="width:100px">修改订阅</div>
+      </div>
+      <div class="footer"><span class="sp"></span><span class="lnk">清除数据</span><span class="lnk">退出</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ G 弹窗 ============ -->
+<div class="cell" data-state="G" data-h="560">
+  <p class="cap">G · 确认弹窗<small>点「清除数据」</small></p>
+  <div class="win sheetwrap">
+    <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div><b>Switch Booster</b></div>
+    <div class="hero">
+      <div class="appicon"><svg viewBox="0 0 24 24"><path d="M7.2 6h9.6c2.6 0 4.9 1.7 5.7 4.2l1 3.1c.5 1.6-.4 3.3-2 3.8-1.2.4-2.5 0-3.3-1l-1.5-1.9H7.3l-1.5 1.9c-1 1.3-2.9 1.5-4.2.5-.9-.8-1.3-2.1-.9-3.3l1-3.1C2.3 7.7 4.6 6 7.2 6zm1.3 2.5a1 1 0 0 0-1 1v.9h-.9a1 1 0 1 0 0 2h.9v.9a1 1 0 1 0 2 0v-.9h.9a1 1 0 1 0 0-2h-.9v-.9a1 1 0 0 0-1-1zm7.5.3a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2zm-2.4 2.4a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2z"/></svg></div>
+      <div><h1>Switch Booster</h1><p>让 Switch 的下载走你自己的机场节点</p></div>
+      <div class="sp"></div><span class="pill"><i></i>未开启</span>
+    </div>
+    <div class="content">
+      <div class="badges"><span class="badge">内核 未运行</span></div>
+      <div class="btn"><span class="ic">⚡</span>一键开启加速</div>
+      <div class="msg">准备就绪</div>
+      <div class="footer"><span class="lnk">修改订阅</span><span class="sp"></span><span class="lnk">清除数据</span><span class="lnk">退出</span></div>
+    </div>
+    <div class="overlay"></div>
+    <div class="alert">
+      <div class="ic">⚠️</div>
+      <h3>确认清除本 App 的全部数据？</h3>
+      <p>会删除保存在本机的订阅链接、节点偏好和缓存。不影响系统设置，也不影响 Clash Verge。</p>
+      <div class="btns"><span>取消</span><span class="red">清除</span></div>
+    </div>
+  </div>
+</div>
+
+</div>
+<script>
+  // 单状态渲染：mockup.html#D2 只显示 D2（用于导出单张图）
+  const only = location.hash.replace('#','');
+  if (only) {
+    document.body.style.padding = '16px';
+    document.getElementById('grid').style.display = 'block';
+    document.querySelectorAll('.cell').forEach(c => { if (c.dataset.state !== only) c.remove(); });
+  }
+</script>
+</body>
+</html>

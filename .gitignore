@@ -1,5 +1,9 @@
 .build/
 .swiftpm/
+*.app/
+*.dmg
+mihomo-*.gz
+mihomo
 SwitchBooster.app/
 SwitchBooster.dmg
 SwitchBooster.app.zip

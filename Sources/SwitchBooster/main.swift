@@ -1,36 +1,23 @@
 import AppKit
 import SwiftUI
 
+/// `SwitchBooster --selftest [订阅地址]`：不开界面，验证内核管理逻辑（见 CoreManager.swift）
+if let index = CommandLine.arguments.firstIndex(of: "--selftest") {
+    exit(SelfTest.run(subscription: CommandLine.arguments[safe: index + 1]
+        ?? "https://invalid.example.invalid/sub"))
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var statusItem: NSStatusItem!
-    private let popover = NSPopover()
     private let booster = Booster()
     private var window: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMainMenu()
 
-        // 菜单栏：使用 macOS 标准 SF Symbols 手柄，模板着色随深浅模式自动变化
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        if let button = statusItem.button {
-            let icon = NSImage(systemSymbolName: "gamecontroller.fill",
-                               accessibilityDescription: "Switch Booster") ?? NSImage()
-            icon.isTemplate = true
-            icon.size = NSSize(width: 20, height: 20)
-            button.image = icon
-            button.action = #selector(togglePopover)
-            button.target = self
-        }
-
-        popover.contentViewController = NSHostingController(
-            rootView: ContentView().environmentObject(booster)
-        )
-        popover.contentSize = NSSize(width: 380, height: 640)
-        popover.behavior = .transient
-
-        // 桌面窗口：双击应用即可打开，与菜单栏面板共用同一份状态
+        // 「关闭窗口 = 退出 App = 内核停止」。不做菜单栏常驻，是为了守住
+        // 「关掉之后电脑回到原样」这个承诺：只要 App 还活着，内核就可能还在跑。
         let mainWindow = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 380, height: 700),
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 780),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
@@ -44,12 +31,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainWindow.makeKeyAndOrderFront(nil)
         window = mainWindow
         NSApp.activate(ignoringOtherApps: true)
-
-        booster.refresh()
     }
 
-    /// 纯代码 AppKit 应用默认没有主菜单，Cmd+Q / 退出菜单项不会被绑定，
-    /// 必须手动建一个应用菜单，把 ⌘Q 指向 NSApplication.terminate(_:)。
+    /// 纯代码 AppKit 应用默认没有主菜单，Cmd+Q / Cmd+W 不会被绑定，必须手动建。
     private func buildMainMenu() {
         let mainMenu = NSMenu()
         let appItem = NSMenuItem()
@@ -77,27 +61,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = mainMenu
     }
 
-    // 关掉窗口后再双击应用，重新显示同一个窗口而不是新建
-    func applicationShouldHandleReopen(_ sender: NSApplication,
-                                       hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { window?.makeKeyAndOrderFront(nil) }
-        NSApp.activate(ignoringOtherApps: true)
-        return true
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
     }
 
-    @objc private func togglePopover() {
-        guard let button = statusItem.button else { return }
-        if popover.isShown {
-            popover.performClose(nil)
-        } else {
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            NSApp.activate(ignoringOtherApps: true)
-        }
-    }
-
-    func applicationWillTerminate(_ notification: Notification) {
-        // 退出时自动恢复，不留下任何改动
-        booster.restoreSync()
+    // Cmd+Q / 注销 / 关机：同步停掉内核，不留进程
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        booster.shutdown()
+        return .terminateNow
     }
 }
 

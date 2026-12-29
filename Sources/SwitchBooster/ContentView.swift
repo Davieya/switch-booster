@@ -1,9 +1,14 @@
 import SwiftUI
 import AppKit
 
+/// 界面按 design/design-spec.md 实现：
+/// A 首次设置 / B 待机 / C 启动中 / D1 加速中(指引展开) / D2 加速中(指引折叠) / E 关闭后 / F 失败 / G 清除确认
 struct ContentView: View {
     @EnvironmentObject var booster: Booster
-    @State private var showGuide = false
+    @State private var subscriptionInput = ""
+    @State private var confirmClear = false
+    @State private var guideExpanded = true
+    @State private var guideAutoCollapsed = false
 
     private let brand = LinearGradient(
         colors: [Color(red: 0.30, green: 0.56, blue: 1.00),
@@ -11,23 +16,33 @@ struct ContentView: View {
         startPoint: .topLeading, endPoint: .bottomTrailing
     )
     private let accent = Color(red: 0.36, green: 0.50, blue: 0.98)
+    private let success = Color(red: 0.14, green: 0.54, blue: 0.24)
+    private let failure = Color(red: 0.79, green: 0.20, blue: 0.00)
+    private let cardFill = Color.primary.opacity(0.045)
+    private let cardFillFlat = Color.primary.opacity(0.035)
 
     var body: some View {
         VStack(spacing: 0) {
             hero
-            VStack(alignment: .leading, spacing: 14) {
-                badges
-                actionButton
-                speedCard
-                detailsCard
-                DisclosureGroup("配置指引", isExpanded: $showGuide) { guide }
-                    .font(.callout)
-                if !booster.checkResults.isEmpty { selfCheck }
-                footer
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if booster.phase == .needsSubscription {
+                        setupCard
+                    } else {
+                        mainContent
+                    }
+                }
+                .padding(16)
             }
-            .padding(16)
         }
-        .frame(width: 380)
+        .frame(width: 420)
+        .onReceive(booster.$switchIP.removeDuplicates()) { ip in
+            // Switch 一连上，指引自动折叠一次；用户之后可手动再展开
+            if ip != "未检测到", !guideAutoCollapsed {
+                guideAutoCollapsed = true
+                withAnimation(.easeInOut(duration: 0.2)) { guideExpanded = false }
+            }
+        }
     }
 
     // MARK: 顶部品牌区
@@ -36,48 +51,131 @@ struct ContentView: View {
         ZStack(alignment: .bottomLeading) {
             brand
             HStack(spacing: 12) {
-                Group {
-                    if let path = Bundle.main.path(forResource: "AppIcon", ofType: "icns"),
-                       let icon = NSImage(contentsOfFile: path) {
-                        Image(nsImage: icon)
-                            .resizable().aspectRatio(contentMode: .fit)
-                    } else {
-                        Image(systemName: "gamecontroller.fill")
-                            .resizable().aspectRatio(contentMode: .fit)
-                            .foregroundColor(.white)
-                    }
-                }
-                .frame(width: 46, height: 46)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                .shadow(color: .black.opacity(0.18), radius: 6, y: 3)
-
+                icon
+                    .frame(width: 46, height: 46)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .shadow(color: .black.opacity(0.18), radius: 6, y: 3)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Switch Booster").font(.title3).fontWeight(.bold).foregroundColor(.white)
-                    Text("让 Switch 2 下载走 Mac 的代理线路")
+                    Text("让 Switch 的下载走你自己的机场节点")
                         .font(.caption).foregroundColor(.white.opacity(0.85))
                 }
                 Spacer()
-                HStack(spacing: 5) {
-                    Circle().fill(booster.isOn ? Color.green : Color.white.opacity(0.55))
-                        .frame(width: 7, height: 7)
-                    Text(booster.isOn ? "运行中" : "未开启")
-                        .font(.caption2).fontWeight(.medium).foregroundColor(.white)
-                }
-                .padding(.horizontal, 9).padding(.vertical, 5)
-                .background(Capsule().fill(Color.white.opacity(0.18)))
+                statusPill
             }
             .padding(16)
         }
         .frame(height: 88)
     }
 
-    // MARK: 状态胶囊
+    private var icon: some View {
+        Group {
+            if let path = Bundle.main.path(forResource: "AppIcon", ofType: "icns"),
+               let image = NSImage(contentsOfFile: path) {
+                Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
+            } else {
+                Image(systemName: "gamecontroller.fill")
+                    .resizable().aspectRatio(contentMode: .fit)
+                    .foregroundColor(.white)
+            }
+        }
+    }
+
+    private var statusPill: some View {
+        let (text, color): (String, Color) = {
+            switch booster.phase {
+            case .running: return ("加速中", .green)
+            case .starting, .stopping: return (booster.phase == .starting ? "启动中" : "恢复中", Color(red: 1.0, green: 0.74, blue: 0.18))
+            case .needsSubscription, .idle: return ("未开启", Color.white.opacity(0.55))
+            }
+        }()
+        return HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(text).font(.caption2).fontWeight(.medium).foregroundColor(.white)
+        }
+        .padding(.horizontal, 9).padding(.vertical, 5)
+        .background(Capsule().fill(Color.white.opacity(0.18)))
+    }
+
+    // MARK: A 首次设置
+
+    private var setupCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("第一次使用，需要一个机场订阅").font(.headline)
+            Text("加速靠的是你购买的 VPN 套餐里的节点。把订阅链接贴到下面即可——它和你在 Clash Verge 里用的是同一个链接，两边各用各的，互不影响。")
+                .font(.callout).foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            TextField("https://…  机场提供的订阅链接", text: $subscriptionInput)
+                .textFieldStyle(.roundedBorder)
+                .font(.callout)
+                .disableAutocorrection(true)
+            Button {
+                booster.saveSubscription(subscriptionInput)
+            } label: {
+                Text("保存").fontWeight(.semibold)
+                    .frame(maxWidth: .infinity).padding(.vertical, 9)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(accent)
+            .disabled(subscriptionInput.trimmingCharacters(in: .whitespaces).isEmpty)
+
+            if !booster.clashVergeProfiles.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("或者从 Clash Verge 里导入").font(.caption).foregroundColor(.secondary)
+                        + Text("（只读取已保存的订阅链接，不做别的）").font(.caption).foregroundColor(.secondary.opacity(0.8))
+                    ForEach(booster.clashVergeProfiles, id: \.url) { profile in
+                        Button {
+                            subscriptionInput = profile.url
+                        } label: {
+                            Label(profile.name, systemImage: "link")
+                                .font(.callout).lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.05)))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundColor(accent)
+                    }
+                }
+            }
+            Text("订阅链接只保存在本机 ~/Library/Application Support/SwitchBooster（权限仅本人可读），不会上传到任何地方。")
+                .font(.caption2).foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let err = booster.errorText {
+                Text(err).font(.caption).foregroundColor(failure)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 12).fill(cardFill))
+    }
+
+    // MARK: 主界面 B / C / D / E / F
+
+    private var mainContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            badges
+            actionButton
+            if let err = booster.errorText { errorCard(err) }
+            if booster.isRunning {
+                if guideExpanded { guideCard } else { guideCollapsed }
+                speedCard
+                detailsCard
+            }
+            if !booster.restoreLines.isEmpty { restoreCard }
+            footer
+        }
+    }
 
     private var badges: some View {
         HStack(spacing: 7) {
-            badge("Clash " + (booster.clashRunning ? "运行中" : "未运行"), ok: booster.clashRunning)
-            badge("LAN " + (booster.allowLAN ? "开" : "关"), ok: booster.allowLAN)
-            badge(booster.mode, ok: booster.mode == "global")
+            badge("内核 " + (booster.isRunning ? "运行中" : "未运行"), ok: booster.isRunning)
+            if booster.isRunning {
+                badge("0.0.0.0:\(booster.port)", ok: true)
+                let connected = booster.switchIP != "未检测到"
+                badge(connected ? "Switch 已连接" : "Switch 未连接", ok: connected)
+            }
             Spacer()
         }
     }
@@ -86,31 +184,133 @@ struct ContentView: View {
         Text(text)
             .font(.caption2).fontWeight(.medium).lineLimit(1)
             .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(Capsule().fill(ok ? Color.green.opacity(0.14) : Color.secondary.opacity(0.12)))
-            .foregroundColor(ok ? Color.green : Color.secondary)
+            .background(Capsule().fill(ok ? Color.green.opacity(0.14) : Color.primary.opacity(0.07)))
+            .foregroundColor(ok ? success : .secondary)
     }
-
-    // MARK: 主按钮
 
     private var actionButton: some View {
         VStack(spacing: 6) {
-            Button(action: { booster.toggle() }) {
+            Button {
+                booster.isRunning ? booster.stop() : booster.start()
+            } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: booster.isOn ? "stop.fill" : "bolt.fill")
-                    Text(booster.isOn ? "关闭并恢复" : "一键开启加速").fontWeight(.semibold)
+                    Image(systemName: booster.isRunning ? "stop.fill" : "bolt.fill")
+                    Text(buttonTitle).fontWeight(.semibold)
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 10)
             }
             .buttonStyle(.borderedProminent)
-            .tint(booster.isOn ? .orange : accent)
-            Text(booster.message).font(.caption).foregroundColor(.secondary)
+            .tint(booster.isRunning ? .orange : accent)
+            .disabled(booster.isBusy)
+            Text(booster.message)
+                .font(.caption).foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    // MARK: 速率卡片
+    private var buttonTitle: String {
+        switch booster.phase {
+        case .running: return "关闭并恢复"
+        case .starting: return "正在开启…"
+        case .stopping: return "正在恢复…"
+        case .idle, .needsSubscription: return "一键开启加速"
+        }
+    }
+
+    // MARK: F 错误卡
+
+    private func errorCard(_ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(text, systemImage: "exclamationmark.triangle.fill")
+                .font(.subheadline).fontWeight(.semibold)
+                .foregroundColor(failure)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("可以点上方按钮重试；如果反复失败，请检查订阅链接是否正确、机场服务器是否可访问。")
+                .font(.callout).foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("修改订阅") {
+                subscriptionInput = ""
+                booster.editSubscription()
+            }
+            .buttonStyle(.bordered).controlSize(.small)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.orange.opacity(0.10)))
+    }
+
+    // MARK: D1 指引（展开）
+
+    private var guideCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Label("在 Switch 上设置代理", systemImage: "gamecontroller")
+                    .font(.subheadline).fontWeight(.semibold)
+                Text("只需做一次").font(.caption).foregroundColor(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("1. 设置 → 互联网 → 互联网设置 → 选择当前 Wi-Fi → 更改设置")
+                Text("2. 「代理服务器设置」改为开启")
+                Text("3. 填入下面的地址和端口")
+                Text("4. 保存 → 连接测试")
+            }
+            .font(.callout).foregroundColor(.secondary)
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("服务器地址（这台 Mac）").font(.caption2).foregroundColor(.secondary)
+                    Text(booster.macIP)
+                        .font(.system(size: 22, weight: .bold, design: .rounded))
+                        .foregroundColor(accent)
+                        .textSelection(.enabled)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("端口").font(.caption2).foregroundColor(.secondary)
+                    Text("\(booster.port)")
+                        .font(.system(size: 22, weight: .bold, design: .rounded))
+                        .foregroundColor(accent)
+                        .textSelection(.enabled)
+                }
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 10).fill(accent.opacity(0.08)))
+            Text("Switch 必须和这台 Mac 在同一个 Wi-Fi 下。关闭加速后 Switch 的连接测试会失败，属正常现象；下次开启后无需重新填写。")
+                .font(.caption2).foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Mac 的 IP 变了就要在 Switch 上重新填。想一劳永逸：在路由器里给这台 Mac 绑定固定 IP（DHCP 静态分配）。")
+                .font(.caption2).foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 12).fill(cardFill))
+    }
+
+    // MARK: D2 指引（折叠成一行）
+
+    private var guideCollapsed: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.2)) { guideExpanded = true }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark").font(.caption).fontWeight(.bold).foregroundColor(.green)
+                Text("Switch 已连接").font(.callout).fontWeight(.semibold).foregroundColor(success)
+                Text(booster.switchIP).font(.system(.callout, design: .monospaced))
+                Spacer()
+                Text("代理地址 \(booster.macIP):\(booster.port)")
+                    .font(.caption).foregroundColor(.secondary).lineLimit(1)
+                Image(systemName: "chevron.right").font(.caption2).foregroundColor(.secondary)
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 12).fill(cardFillFlat))
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: 速率
 
     private var speedCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Label("Switch 实时下载", systemImage: "arrow.down.circle.fill")
                     .font(.caption).foregroundColor(.secondary)
@@ -135,87 +335,127 @@ struct ContentView: View {
                 }
             }
             .frame(height: 6)
-            Text(String(format: "累计下载 %.0f MB", booster.totalMB))
+            Text(String(format: "本次累计下载 %.0f MB", booster.totalMB))
                 .font(.caption2).foregroundColor(.secondary)
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.05)))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.06)))
+        .background(RoundedRectangle(cornerRadius: 12).fill(cardFill))
     }
 
-    // MARK: 明细
+    // MARK: 明细（节点 / Switch IP / 出口 IP）
 
     private var detailsCard: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("节点").font(.caption).foregroundColor(.secondary).frame(width: 72, alignment: .leading)
+                nodePicker
+            }
             row("Switch IP", booster.switchIP)
-            row("代理端口", String(ClashClient.mixedPort))
-            row("节点", booster.node)
-            Text("VPN 出口：" + booster.exitIP)
-                .font(.caption2).foregroundColor(.secondary)
-                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            row("出口 IP", booster.exitIP)
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.04)))
+        .background(RoundedRectangle(cornerRadius: 12).fill(cardFillFlat))
+    }
+
+    /// 「Auto 香港 01 ▾」样式的下拉；第一项永远是 Auto
+    private var nodePicker: some View {
+        let isAuto = booster.currentNode == CoreManager.autoGroupName
+        return Menu {
+            Picker("节点", selection: Binding(get: { booster.currentNode },
+                                              set: { booster.selectNode($0) })) {
+                ForEach(booster.nodeNames, id: \.self) { Text($0).tag($0) }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(isAuto ? "Auto" : "手动")
+                    .font(.caption2).fontWeight(.medium).foregroundColor(.white)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(RoundedRectangle(cornerRadius: 5).fill(accent))
+                Text(isAuto ? (booster.autoNode.isEmpty ? "自动选择" : booster.autoNode) : booster.currentNode)
+                    .font(.callout).lineLimit(1)
+                Spacer()
+                Image(systemName: "chevron.down").font(.caption2).foregroundColor(.secondary)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 26)
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .controlBackgroundColor)))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.12)))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func row(_ title: String, _ value: String) -> some View {
         HStack(alignment: .top) {
             Text(title).font(.caption).foregroundColor(.secondary)
                 .frame(width: 72, alignment: .leading)
-            Text(value).font(.caption).lineLimit(2).truncationMode(.middle)
+            Text(value)
+                .font(.system(.caption, design: .monospaced))
+                .foregroundColor(value == "未检测到" || value == "-" ? Color.secondary.opacity(0.6) : .primary)
+                .lineLimit(2).truncationMode(.middle)
+                .textSelection(.enabled)
             Spacer()
         }
     }
 
-    // MARK: 指引
+    // MARK: E 关闭后自检
 
-    private var guide: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Clash Verge 侧").font(.subheadline).fontWeight(.semibold)
-            guideLines([
-                "设置里打开「允许局域网连接 / Allow LAN」",
-                "混合端口 Mixed Port = \(ClashClient.mixedPort)",
-                "模式选「全局 / Global」，节点选香港或日本",
-                "不需要开 TUN 模式、不需要动系统代理",
-            ])
-            Text("Switch 2 侧").font(.subheadline).fontWeight(.semibold)
-            guideLines([
-                "设置 → 网络 → 网络设置 → 选当前 WiFi → 更改设置",
-                "Proxy Settings 启用：服务器 192.168.0.10，端口 \(ClashClient.mixedPort)",
-                "DNS 设置：自动（或 119.29.29.29 / 180.76.76.76）",
-                "保存 → 连接测试；需与 Mac 同一 WiFi，IP 为 192.168.0.x",
-            ])
-            Text("停用加速：在 Switch 里把 Proxy Settings 关掉即可。")
-                .font(.caption).foregroundColor(.secondary)
-        }
-        .padding(.top, 6)
-    }
-
-    private func guideLines(_ lines: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            ForEach(lines, id: \.self) { Text($0) }
-        }
-        .font(.caption).foregroundColor(.secondary)
-    }
-
-    private var selfCheck: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label(booster.checkPassed ? "系统网络配置自检通过" : "自检发现变化",
-                  systemImage: booster.checkPassed ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
-                .font(.caption).fontWeight(.semibold)
-                .foregroundColor(booster.checkPassed ? .green : .orange)
-            ForEach(booster.checkResults, id: \.self) { line in
-                Text(line).font(.caption2).foregroundColor(.secondary)
+    private var restoreCard: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Label(booster.restorePassed ? "已恢复：电脑回到开启前的状态" : "自检发现未清理的项目",
+                  systemImage: booster.restorePassed ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
+                .font(.subheadline).fontWeight(.semibold)
+                .foregroundColor(booster.restorePassed ? success : failure)
+            ForEach(booster.restoreLines) { line in
+                HStack(spacing: 6) {
+                    Image(systemName: line.ok ? "checkmark" : "xmark")
+                        .font(.caption2).fontWeight(.bold)
+                        .foregroundColor(line.ok ? .green : .orange)
+                    Text(line.label).font(.caption).foregroundColor(.secondary)
+                }
             }
+            Text("本 App 不修改系统代理、DNS、路由、防火墙，也不碰 Clash Verge。")
+                .font(.caption2).foregroundColor(.secondary)
+                .padding(.top, 3)
         }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12).fill(cardFillFlat))
     }
+
+    // MARK: 底栏
 
     private var footer: some View {
-        HStack {
-            Text("v1.0.6").font(.caption2).foregroundColor(.secondary)
+        HStack(spacing: 14) {
+            if !booster.isRunning && !booster.isBusy {
+                Button("修改订阅") {
+                    subscriptionInput = ""
+                    booster.editSubscription()
+                }
+                .buttonStyle(.borderless).font(.caption).foregroundColor(accent)
+            }
             Spacer()
+            Button {
+                confirmClear = true
+            } label: {
+                Text("清除数据")
+                    .font(.caption)
+                    .foregroundColor(booster.isBusy || booster.isRunning ? Color.secondary.opacity(0.5) : accent)
+            }
+            .buttonStyle(.borderless)
+            .disabled(booster.isBusy || booster.isRunning)
+            .help("删除保存在本机的订阅链接、节点偏好和缓存")
             Button("退出") { NSApp.terminate(nil) }
-                .buttonStyle(.borderless).font(.caption)
+                .buttonStyle(.borderless).font(.caption).foregroundColor(accent)
+        }
+        .padding(.top, 2)
+        .alert("确认清除本 App 的全部数据？", isPresented: $confirmClear) {
+            Button("取消", role: .cancel) {}
+            Button("清除", role: .destructive) { booster.clearAllData() }
+        } message: {
+            Text("会删除保存在本机的订阅链接、节点偏好和缓存。不影响系统设置，也不影响 Clash Verge。")
         }
     }
 }

@@ -1,156 +1,253 @@
 import Foundation
 import Combine
 
-/// 核心逻辑：开启 / 关闭 / 实时监控。
-/// 开启时只做两件事：必要时启动 Clash Verge，必要时 PATCH 它的运行时 allow-lan / mode。
-/// 关闭时把这两个运行时参数恢复，并打印系统网络配置前后一致性自检。
-final class Booster: ObservableObject {
+/// 关闭后自检的一行
+struct CheckLine: Identifiable {
+    let id = UUID()
+    let label: String
+    let ok: Bool
+}
 
-    // MARK: 界面状态（只在主线程更新）
-    @Published var isOn = false
-    @Published var clashRunning = false
-    @Published var allowLAN = false
-    @Published var mode = "-"
-    @Published var exitIP = "-"
-    @Published var switchIP = "-"
-    @Published var node = "-"
+/// 界面状态机 + 加速编排。
+///
+/// 开启：生成配置 → 拉起自带内核 → 等 API 就绪 → 验证订阅拉到节点 → 开始监控。
+/// 关闭：终止内核 → 四项自检（进程/端口/socket/运行时配置）→ 回到待机。
+/// 全程不碰 Clash Verge，不碰任何系统网络配置。
+final class Booster: ObservableObject {
+    enum Phase: Equatable { case needsSubscription, idle, starting, running, stopping }
+
+    @Published var phase: Phase = .idle
+    @Published var message = ""
+    @Published var macIP = "-"
+    @Published var port = Preferences.defaultPort
+    @Published var switchIP = "未检测到"
     @Published var connectionCount = 0
     @Published var rateMBs = 0.0
     @Published var rateMbps = 0.0
     @Published var totalMB = 0.0
-    @Published var message = "未开启"
-    @Published var checkResults: [String] = []
-    @Published var checkPassed = true
+    @Published var nodeNames: [String] = []
+    @Published var currentNode = CoreManager.autoGroupName
+    /// Auto 组当前实际选中的节点（用于下拉框里显示「Auto · 香港 01」）
+    @Published var autoNode = ""
+    @Published var exitIP = "-"
+    @Published var restoreLines: [CheckLine] = []
+    @Published var restorePassed = false
+    /// 开启失败的原因，非空时界面显示橙色错误卡
+    @Published var errorText: String?
+    @Published var clashVergeProfiles: [(name: String, url: String)] = []
 
-    private let interval: TimeInterval = 2
-    private let queue = DispatchQueue(label: "dev.davieya.SwitchBooster.refresh")
-    private let workQueue = DispatchQueue(label: "dev.davieya.SwitchBooster.work")
-    private var previousDownloads: [String: Int64] = [:]  // 只在 queue 内访问
-    private var tick = 0                                   // 只在 queue 内访问
+    var isBusy: Bool { phase == .starting || phase == .stopping }
+    var isRunning: Bool { phase == .running }
+
+    let core = CoreManager()
+    private(set) var prefs = Preferences()
+    private var client: ClashClient { ClashClient(socket: core.socketPath) }
+
+    private let queue = DispatchQueue(label: "dev.davieya.SwitchBooster.monitor")
     private var timer: Timer?
-    private var baselineSnapshot: SystemSnapshot?
-    private var baselineConfig: ClashConfig?
+    // 以下三个只在 queue 上访问
+    private var previousDownloads: [String: Int64] = [:]
+    private var totalBytes: Int64 = 0
+    private var tick = 0
+    private var knownSwitchIP: String?
+    private var guideIP: String?
 
-    private struct Reading {
-        var alive: Bool
-        var allowLAN: Bool
-        var mode: String
-        var exitIP: String?
-        var switchIP: String
-        var node: String
-        var count: Int
-        var rateMBs: Double
-        var rateMbps: Double
-        var totalMB: Double
+    init() {
+        prefs = Preferences.load(from: core.home)
+        core.cleanupOrphans()
+        port = prefs.port
+        clashVergeProfiles = ClashVergeImport.remoteProfiles()
+        if let ip = NetworkInfo.primaryIPv4() { macIP = ip }
+        if prefs.subscriptionURL.isEmpty {
+            phase = .needsSubscription
+            message = "首次使用：粘贴你的机场订阅链接（和 Clash Verge 里用的是同一个）"
+        } else {
+            phase = .idle
+            message = "准备就绪"
+            // 两次使用之间 Mac 的 IP 常会变（DHCP），启动时直接提醒，别等 Switch 连不上才发现
+            if !prefs.lastGuideIP.isEmpty, let ip = NetworkInfo.primaryIPv4(),
+               ip != prefs.lastGuideIP {
+                message = "注意：Mac 的 IP 已从 \(prefs.lastGuideIP) 变为 \(ip)。开启后请把 Switch 上的代理地址改为 \(ip)（建议在路由器里给这台 Mac 绑定固定 IP）"
+            }
+        }
     }
 
-    func toggle() { isOn ? stop() : start() }
+    private func onMain(_ block: @escaping () -> Void) {
+        DispatchQueue.main.async(execute: block)
+    }
 
-    // MARK: 开启
+    // MARK: 订阅
+
+    func saveSubscription(_ raw: String) {
+        let url = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard url.hasPrefix("http://") || url.hasPrefix("https://") else {
+            message = "链接需要以 http:// 或 https:// 开头"
+            return
+        }
+        prefs.subscriptionURL = url
+        prefs.nodeName = ""
+        prefs.save(to: core.home)
+        phase = .idle
+        errorText = nil
+        message = "订阅已保存。点击「开启加速」时会自动验证"
+    }
+
+    func editSubscription() {
+        guard !isBusy, !isRunning else { return }
+        phase = .needsSubscription
+        message = "粘贴新的订阅链接"
+    }
+
+    func clearAllData() {
+        stopTimer()
+        core.deleteAllData()
+        prefs = Preferences()
+        knownSwitchIP = nil
+        nodeNames = []
+        restoreLines = []
+        errorText = nil
+        totalMB = 0
+        exitIP = "-"
+        phase = .needsSubscription
+        message = "已清除本 App 的全部数据"
+    }
+
+    // MARK: 开启 / 关闭
 
     func start() {
-        guard !isOn else { return }
-        message = "正在准备…"
-        checkResults = []
-        workQueue.async { [weak self] in
+        guard phase == .idle, !prefs.subscriptionURL.isEmpty else { return }
+        phase = .starting
+        errorText = nil
+        message = "正在启动加速内核…"
+        if let ip = NetworkInfo.primaryIPv4() { macIP = ip }
+
+        let sub = prefs.subscriptionURL
+        let wantedNode = prefs.nodeName
+        let prefPort = prefs.port
+        let iface = NetworkInfo.outboundInterface()
+        let currentPort = port
+
+        queue.async { [weak self] in
             guard let self else { return }
-            let snapshot = SystemSnapshot.capture()
-            let baseCfg = ClashClient.configs()
-            DispatchQueue.main.async {
-                self.baselineSnapshot = snapshot
-                self.baselineConfig = baseCfg
-            }
-
-            if !ClashClient.isAlive {
-                self.setMessage("正在启动 Clash Verge…")
-                ClashClient.launch()
-                for _ in 0..<10 {
-                    usleep(800_000)
-                    if ClashClient.isAlive { break }
+            do {
+                let port = self.core.findFreePort(starting: prefPort)
+                try self.core.start(subscription: sub, port: port, interfaceName: iface)
+                self.onMain {
+                    self.port = port
+                    if port != prefPort {
+                        self.prefs.port = port
+                        self.prefs.save(to: self.core.home)
+                        self.message = "端口 \(prefPort) 被其他程序占用，已改用 \(port)（Switch 上请填 \(port)）"
+                    }
                 }
-            }
-            guard ClashClient.isAlive else {
-                self.setMessage("Clash Verge 未就绪，请手动打开后重试")
+                guard self.core.waitUntilReady(timeout: 8) else {
+                    self.core.stop()
+                    self.onMain { self.fail("内核启动超时，请重试") }
+                    return
+                }
+                self.onMain { self.message = "正在拉取订阅节点…" }
+                guard self.core.waitForProvider(timeout: 12) else {
+                    self.core.stop()
+                    self.onMain { self.fail("订阅里没有拉到任何节点：请检查订阅链接是否正确、机场是否可访问") }
+                    return
+                }
+                if !wantedNode.isEmpty, wantedNode != CoreManager.autoGroupName {
+                    self.client.select(group: CoreManager.groupName, name: wantedNode)
+                }
+                self.previousDownloads = [:]
+                self.totalBytes = 0
+                self.tick = 0
+                self.onMain {
+                    self.guideIP = self.macIP
+                    self.prefs.lastGuideIP = self.macIP
+                    self.prefs.save(to: self.core.home)
+                    self.knownSwitchIP = nil
+                    self.totalMB = 0
+                    self.switchIP = "未检测到"
+                    self.exitIP = "-"
+                    self.restoreLines = []
+                    self.phase = .running
+                    var text = "加速已开启。按下方指引在 Switch 上填一次代理地址即可"
+                    if port != prefPort {
+                        text += "（端口 \(prefPort) 被其他程序占用，已改用 \(port)，Switch 上请填 \(port)）"
+                    } else if port != currentPort {
+                        text += "（端口已改为 \(port)，Switch 上请填 \(port)）"
+                    }
+                    self.message = text
+                    self.startTimer()
+                }
                 self.refresh()
-                return
+            } catch {
+                self.core.stop()
+                self.onMain { self.fail(error.localizedDescription) }
             }
-
-            let cfg = ClashClient.configs()
-            var patch: [String: Any] = [:]
-            if cfg?.allowLAN != true { patch["allow-lan"] = true }
-            if cfg?.mode != "global" { patch["mode"] = "global" }
-            if !patch.isEmpty { ClashClient.patch(patch) }
-
-            DispatchQueue.main.async {
-                self.isOn = true
-                self.message = "加速已开启"
-                self.startTimer()
-            }
-            self.refresh()
         }
     }
-
-    // MARK: 关闭并恢复
 
     func stop() {
+        guard phase == .running else { return }
+        phase = .stopping
         stopTimer()
-        let base = baselineConfig
-        let before = baselineSnapshot
-        message = "正在恢复…"
-        workQueue.async { [weak self] in
+        message = "正在关闭并恢复…"
+        let port = self.port
+        queue.async { [weak self] in
             guard let self else { return }
-            if let base {
-                let now = ClashClient.configs()
-                var restore: [String: Any] = [:]
-                if let v = base.allowLAN, now?.allowLAN != v { restore["allow-lan"] = v }
-                if let v = base.mode, now?.mode != v { restore["mode"] = v }
-                if !restore.isEmpty { ClashClient.patch(restore) }
-            }
-            var passed = true
-            var results: [String] = []
-            if let before {
-                let changed = before.changedFields(against: SystemSnapshot.capture())
-                passed = changed.isEmpty
-                results = changed.isEmpty
-                    ? SystemSnapshot.labels.map { "\($0)：未改动" }
-                        + ["结论：全程零改动，Mac 原有网络环境完全保留"]
-                    : changed.map { "\($0)：有变化（非本应用所为，请核查其他软件）" }
-            }
-            DispatchQueue.main.async {
-                self.checkPassed = passed
-                self.checkResults = results
-                self.isOn = false
-                self.message = "已关闭并恢复"
+            self.core.stop()
+            let checks = self.core.restoreChecks(port: port)
+            self.previousDownloads = [:]
+            self.totalBytes = 0
+            self.tick = 0
+            let lines = checks.map { CheckLine(label: $0.label, ok: $0.ok) }
+            self.onMain {
+                self.restoreLines = lines
+                self.restorePassed = lines.allSatisfy { $0.ok }
+                self.phase = .idle
+                self.message = self.restorePassed
+                    ? "已关闭。电脑已恢复到开启前的状态"
+                    : "已关闭，但有一项自检未通过，请查看下方"
                 self.rateMBs = 0
                 self.rateMbps = 0
+                self.switchIP = "未检测到"
+                self.connectionCount = 0
+                self.nodeNames = []
+                self.currentNode = CoreManager.autoGroupName
             }
-            self.refresh()
         }
     }
 
-    /// 退出时同步恢复：异步 stop() 会在进程终止时被打断，这里做兜底。
-    func restoreSync() {
-        guard isOn else { return }
+    /// 退出时同步兜底：关窗口 / Cmd+Q / 注销都会走到这里
+    func shutdown() {
         stopTimer()
-        if let base = baselineConfig {
-            let now = ClashClient.configs()
-            var restore: [String: Any] = [:]
-            if let v = base.allowLAN, now?.allowLAN != v { restore["allow-lan"] = v }
-            if let v = base.mode, now?.mode != v { restore["mode"] = v }
-            if !restore.isEmpty { ClashClient.patch(restore) }
+        if phase == .running || phase == .starting || core.isRunning {
+            core.stop()
         }
-        isOn = false
     }
 
-    private func setMessage(_ text: String) {
-        DispatchQueue.main.async { [weak self] in self?.message = text }
+    private func fail(_ text: String) {
+        phase = .idle
+        errorText = text
+        message = text
+    }
+
+    // MARK: 节点
+
+    func selectNode(_ name: String) {
+        currentNode = name
+        guard isRunning else { return }
+        prefs.nodeName = name
+        prefs.save(to: core.home)
+        message = name == CoreManager.autoGroupName
+            ? "节点：自动选择（港/日/新/台/韩里延迟最低）"
+            : "节点：\(name)"
+        let client = self.client
+        queue.async { client.select(group: CoreManager.groupName, name: name) }
     }
 
     // MARK: 实时监控
 
     private func startTimer() {
         stopTimer()
-        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             self?.refresh()
         }
     }
@@ -163,56 +260,54 @@ final class Booster: ObservableObject {
     func refresh() {
         queue.async { [weak self] in
             guard let self else { return }
-            let reading = self.makeReading()
-            DispatchQueue.main.async { self.apply(reading) }
+            let client = self.client
+            let conns = client.connections()?.connections ?? []
+            let primary = NetworkInfo.primaryIPv4()
+            let guideIP = self.guideIP ?? primary ?? ""
+
+            // 第一个出现、且不是 Mac 自己的局域网来源视为 Switch
+            let lanIPs = Set(conns.compactMap { $0.metadata?.sourceIP }
+                .filter { NetworkInfo.isLanIP($0) && $0 != guideIP && $0 != primary })
+            if self.knownSwitchIP == nil, let first = lanIPs.sorted().first { self.knownSwitchIP = first }
+            let sip = self.knownSwitchIP
+            let switchConns = sip.map { s in conns.filter { $0.metadata?.sourceIP == s } } ?? []
+
+            var current: [String: Int64] = [:]
+            for c in switchConns { current[c.id] = c.download }
+            var delta: Int64 = 0
+            if self.tick > 0 {
+                for (id, value) in current { delta += max(0, value - (self.previousDownloads[id] ?? 0)) }
+            }
+            self.previousDownloads = current
+            self.tick += 1
+            self.totalBytes += max(0, delta)
+            let total = self.totalBytes
+            let bytesPerSecond = Double(max(0, delta)) / 2
+
+            var exit: String?
+            if self.tick % 15 == 0 { exit = client.exitIP(port: self.port) }
+            let group = client.group(CoreManager.groupName)
+            let names = group?.all ?? []
+            let now = group?.now
+            let autoNow = client.group(CoreManager.autoGroupName)?.now
+
+            self.onMain {
+                if let p = primary {
+                    if let g = self.guideIP, g != p, self.isRunning {
+                        self.message = "注意：Mac 的 IP 已变为 \(p)，请在 Switch 上更新代理地址"
+                    }
+                    self.macIP = p
+                }
+                self.switchIP = sip ?? "未检测到"
+                self.connectionCount = switchConns.count
+                self.rateMBs = bytesPerSecond / 1_048_576
+                self.rateMbps = bytesPerSecond * 8 / 1_000_000
+                self.totalMB = Double(total) / 1_048_576
+                if !names.isEmpty, self.nodeNames != names { self.nodeNames = names }
+                if let now, !now.isEmpty { self.currentNode = now }
+                self.autoNode = autoNow ?? ""
+                if let exit, !exit.isEmpty { self.exitIP = exit }
+            }
         }
-    }
-
-    /// 只在串行 queue 上执行，避免多个 curl 调用互相踩状态。
-    private func makeReading() -> Reading {
-        let alive = ClashClient.isAlive
-        let cfg = ClashClient.configs()
-        let conns = ClashClient.connections()
-        let all = conns?.connections ?? []
-
-        let lanIPs = Set(all.compactMap { $0.metadata?.sourceIP }
-            .filter { $0.hasPrefix("192.168.") && $0 != "192.168.0.10" })
-        let sip = lanIPs.sorted().first ?? "未检测到"
-        let switchConns = all.filter { $0.metadata?.sourceIP == sip }
-
-        var current: [String: Int64] = [:]
-        for c in switchConns { current[c.id] = c.download }
-        let delta = current.reduce(Int64(0)) { $0 + ($1.value - (previousDownloads[$1.key] ?? 0)) }
-        previousDownloads = current
-        tick += 1
-
-        let bytesPerSecond = Double(max(0, delta)) / interval
-        let exit = (tick % 15 == 1) ? ClashClient.exitIP() : nil
-
-        return Reading(
-            alive: alive,
-            allowLAN: cfg?.allowLAN ?? false,
-            mode: cfg?.mode ?? "-",
-            exitIP: exit,
-            switchIP: sip,
-            node: switchConns.first?.chains?.first ?? "-",
-            count: switchConns.count,
-            rateMBs: bytesPerSecond / 1_048_576,
-            rateMbps: bytesPerSecond * 8 / 1_000_000,
-            totalMB: Double(current.values.reduce(Int64(0), +)) / 1_048_576
-        )
-    }
-
-    private func apply(_ r: Reading) {
-        clashRunning = r.alive
-        allowLAN = r.allowLAN
-        mode = r.mode
-        if let ip = r.exitIP, !ip.isEmpty { exitIP = ip }
-        switchIP = r.switchIP
-        node = r.node
-        connectionCount = r.count
-        rateMBs = r.rateMBs
-        rateMbps = r.rateMbps
-        totalMB = r.totalMB
     }
 }
