@@ -4,31 +4,42 @@ import Foundation
 // 本文件里所有命令都是只读或只针对 Clash Verge 运行时 API，
 // 绝不调用 networksetup -set* / scutil 写操作 / pfctl / route add 等。
 
+private final class DataBox {
+    private var data = Data()
+    private let lock = NSLock()
+    func set(_ d: Data) { lock.lock(); data = d; lock.unlock() }
+    func get() -> Data { lock.lock(); defer { lock.unlock() }; return data }
+}
+
+/// 带硬超时的只读命令执行。读取放到后台线程，主线程/调用线程永远不会
+/// 被 availableData / readDataToEndOfFile 无限阻塞。
 func runCommand(_ path: String, _ args: [String], timeout: TimeInterval = 6) -> String {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: path)
     process.arguments = args
     let pipe = Pipe()
     process.standardOutput = pipe
-    process.standardError = Pipe()
+    process.standardError = FileHandle.nullDevice
     do {
         try process.run()
     } catch {
         return ""
     }
+
     let handle = pipe.fileHandleForReading
-    var data = Data()
+    let box = DataBox()
+    let sem = DispatchSemaphore(value: 0)
+    DispatchQueue.global(qos: .utility).async {
+        box.set(handle.readDataToEndOfFile())
+        sem.signal()
+    }
+
     let deadline = Date().addingTimeInterval(timeout)
-    while process.isRunning, Date() < deadline {
-        let chunk = handle.availableData
-        if !chunk.isEmpty { data.append(chunk) }
-        usleep(50_000)
-    }
-    if process.isRunning {
-        process.terminate()
-    }
-    data.append(handle.readDataToEndOfFile())
-    return String(data: data, encoding: .utf8) ?? ""
+    while process.isRunning, Date() < deadline { usleep(50_000) }
+    if process.isRunning { process.terminate() }
+    // 被拉起的子进程可能仍持有管道写端，只短暂等读线程，绝不无限等待
+    _ = sem.wait(timeout: .now() + 0.3)
+    return String(data: box.get(), encoding: .utf8) ?? ""
 }
 
 // MARK: - API 数据模型
@@ -116,10 +127,16 @@ enum ClashClient {
     }
 
     /// 启动 Clash Verge（仅打开应用，不改系统设置）。
+    /// 不接管 stdout 管道：被启动的 GUI 应用会继承文件描述符，
+    /// 一旦用 Pipe 读取就永远不会 EOF，曾导致「一键开启」卡死。
     static func launch() {
-        if FileManager.default.fileExists(atPath: appPath) {
-            _ = runCommand("/usr/bin/open", ["-a", appName])
-        }
+        guard FileManager.default.fileExists(atPath: appPath) else { return }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        process.arguments = ["-a", appName]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try? process.run()
     }
 
     static func exitIP() -> String {

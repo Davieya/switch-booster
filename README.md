@@ -1,12 +1,14 @@
 # Switch Booster
 
-一个 macOS 菜单栏小应用，让 Nintendo Switch 2 的下载流量走 Mac 上 Clash Verge 的代理线路，用来加速 eShop / 游戏下载。
+一个 macOS 桌面小应用（带菜单栏入口），让 Nintendo Switch 2 的下载流量走 Mac 上 Clash Verge 的代理线路，用来加速 eShop / 游戏下载。
 
 **核心约束：绝不改动 macOS 的系统网络配置。** 不改系统代理、DNS、路由表、防火墙、IP 转发，也不写 Clash Verge 的配置文件。应用只通过 Clash Verge 内核的运行时 API 调整 `allow-lan` 与 `mode`，退出时自动恢复，并打印系统网络配置前后一致性自检。
 
 ## 功能
 
-- 菜单栏常驻图标，点开是图形面板
+- 双击应用打开桌面窗口（macOS 标准窗口，可关闭、可最小化）
+- 菜单栏常驻标准手柄图标，点击弹出同一套图形面板，深浅模式自动着色
+- 开启/关闭与实时监控都在后台线程执行，界面不会卡住
 - 一键「开启加速 / 关闭并恢复」
 - 实时显示 Switch 下载速率（MB/s、Mbps）、连接数、累计下载、当前节点、VPN 出口
 - 内置 Clash Verge 与 Switch 2 两侧的配置指引
@@ -73,7 +75,9 @@ cd switch-booster
 
 ### 日常使用
 
-点菜单栏图标 →「一键开启加速」。应用会在必要时启动 Clash Verge、把运行时参数切到 `allow-lan=true` / `global`，然后每 2 秒刷新速率。
+双击应用打开窗口，或点菜单栏图标弹出面板 →「一键开启加速」。应用会在必要时启动 Clash Verge、把运行时参数切到 `allow-lan=true` / `global`，然后每 2 秒刷新速率；面板会依次提示「正在准备… / 正在启动 Clash Verge… / 加速已开启」。
+
+关掉窗口后再双击应用（或点 Dock 图标）会重新显示同一个窗口。
 
 用完点「关闭并恢复」，或直接退出应用（退出时自动恢复）。想彻底停用加速，在 Switch 里把 Proxy Settings 关掉即可 —— 应用无法、也不会去改设备或系统网络设置。
 
@@ -102,12 +106,11 @@ Switch 的下载域名 `atum.*.d4c.srv.nintendo.net` 会 CNAME 到 Akamai。国�
 ```
 Package.swift                  SwiftPM 清单
 build.sh                       编译并打包成 .app
-Resources/Info.plist           LSUIElement 菜单栏应用配置
+Resources/Info.plist          应用配置（regular 激活策略、版本号）
 Resources/AppIcon.icns         应用图标
-Resources/MenuIcon.png        菜单栏模板图标（单色，随深浅模式自动变化）
-tools/make_icon.swift          图标生成脚本
+tools/make_icon.swift          应用图标生成脚本（菜单栏用系统 SF Symbol）
 Sources/SwitchBooster/
-  main.swift                   入口、NSStatusItem、NSPopover
+  main.swift                   入口、NSStatusItem、NSPopover、NSWindow
   ContentView.swift            SwiftUI 界面
   Booster.swift                开启/关闭/监控逻辑
   ClashClient.swift            Unix socket API 封装
