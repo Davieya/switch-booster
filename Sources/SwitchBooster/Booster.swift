@@ -269,7 +269,7 @@ final class Booster: ObservableObject {
             guard let self else { return }
             do {
                 let port = self.core.findFreePort(starting: prefPort)
-                try self.core.start(subscription: sub, port: port, interfaceName: iface)
+                try self.core.start(subscription: sub, port: port, interfaceName: iface, dnsBlock: self.prefs.airportDNS.isEmpty ? nil : self.prefs.airportDNS)
                 self.onMain {
                     self.port = port
                     if port != prefPort {
@@ -284,10 +284,31 @@ final class Booster: ObservableObject {
                     return
                 }
                 self.onMain { self.message = "正在拉取订阅节点…" }
-                guard self.core.waitForProvider(timeout: 12) else {
+                guard self.core.waitForProvider(timeout: 20) else {
                     self.core.stop()
-                    self.onMain { self.fail("订阅里没有拉到任何节点：请检查订阅链接是否正确、机场是否可访问") }
+                    let subError = self.core.lastProviderError()
+                    self.onMain { self.fail(subError ?? "订阅里没有拉到任何节点：请检查订阅链接是否正确、机场是否可访问") }
                     return
+                }
+                // 订阅自带 dns 段（机场专用 DoH）：和 Clash Verge 一样应用它，再用它重启一次内核
+                if let block = CoreManager.dnsBlock(fromSubYaml: self.core.subYamlPath.path),
+                   block != self.prefs.airportDNS {
+                    self.prefs.airportDNS = block
+                    self.prefs.save(to: self.core.home)
+                    self.onMain { self.message = "检测到订阅自带 DNS 配置，正在应用…" }
+                    self.core.stop()
+                    do {
+                        try self.core.start(subscription: sub, port: port, interfaceName: iface, dnsBlock: block)
+                        guard self.core.waitUntilReady(timeout: 8), self.core.waitForProvider(timeout: 15) else {
+                            self.core.stop()
+                            self.onMain { self.fail("应用订阅 DNS 后内核未能启动") }
+                            return
+                        }
+                    } catch {
+                        self.core.stop()
+                        self.onMain { self.fail(error.localizedDescription) }
+                        return
+                    }
                 }
                 if !wantedNode.isEmpty, wantedNode != CoreManager.autoGroupName {
                     self.client.select(group: CoreManager.groupName, name: wantedNode)

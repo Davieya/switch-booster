@@ -14,6 +14,8 @@ struct Preferences: Codable {
     var lastGuideIP = ""
     /// 上次开启时使用的端口
     var lastGuidePort = defaultPort
+    /// 订阅自带的 dns 段（机场专用 DoH 等），下次启动直接写进内核配置
+    var airportDNS = ""
 
     static func load(from dir: URL) -> Preferences {
         let url = dir.appendingPathComponent("preferences.json")

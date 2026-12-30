@@ -62,6 +62,7 @@ final class CoreManager {
     var configPath: URL { home.appendingPathComponent("config.yaml") }
     var pidPath: URL { home.appendingPathComponent("mihomo.pid") }
     var logPath: URL { home.appendingPathComponent("mihomo.log") }
+    var subYamlPath: URL { home.appendingPathComponent("sub.yaml") }
     /// 内核（mihomo）的真实 pid，由看门狗脚本写入 pid 文件
     var pid: Int32? { corePID() }
 
@@ -95,9 +96,51 @@ final class CoreManager {
     }
 
     /// 生成内核配置。只有这一个文件是「运行时」的，关闭时会被删除。
-    func writeConfig(subscription: String, port: Int, interfaceName: String?) throws {
+    /// 默认 DNS：公共 DoH（IP 直连，不依赖系统 DNS，TUN 模式下也不受影响）
+    private static let defaultDNSBlock = """
+        dns:
+          enable: true
+          ipv6: false
+          enhanced-mode: redir-host
+          default-nameserver: [223.5.5.5, 119.29.29.29]
+          nameserver: ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"]
+          proxy-server-nameserver: ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"]
+        """
+
+    /// 从订阅缓存里取出顶格的 `dns:` 段（机场常用 nameserver-policy 指定专用 DoH，
+    /// 节点域名只有用它才解析得到正确 IP——Clash Verge 导入订阅时就是应用这一段）。
+    /// 去掉 `listen:`（不在本机开 DNS 服务），确保 enable: true。没有 dns 段返回 nil。
+    static func dnsBlock(fromSubYaml path: String) -> String? {
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
+        var lines: [String] = []
+        var inside = false
+        for raw in text.components(separatedBy: "\n") {
+            if raw.hasPrefix("dns:") {
+                inside = true
+                lines.append("dns:")
+                continue
+            }
+            if inside {
+                if !raw.isEmpty && !raw.hasPrefix(" ") && !raw.hasPrefix("#") { break } // 下一个顶层键
+                let trimmed = raw.trimmingCharacters(in: .whitespaces)
+                if trimmed.hasPrefix("listen:") || trimmed.hasPrefix("#") { continue }
+                lines.append(raw)
+            }
+        }
+        guard lines.count > 1 else { return nil }
+        var block = lines.joined(separator: "\n")
+        if block.range(of: "enable:", options: .regularExpression) == nil {
+            block += "\n    enable: true"
+        } else {
+            block = block.replacingOccurrences(of: "enable: false", with: "enable: true")
+        }
+        return block
+    }
+
+    func writeConfig(subscription: String, port: Int, interfaceName: String?, dnsBlock: String? = nil) throws {
         try prepare()
         let ifaceLine = interfaceName.map { "interface-name: \(Self.yamlString($0))\n" } ?? ""
+        let dnsYAML = dnsBlock ?? Self.defaultDNSBlock
         let yaml = """
         # 由 Switch Booster 自动生成，关闭加速时删除。
         # 这个内核只服务局域网里的 Switch：不开 TUN、不设系统代理，Mac 自己的流量不经过它。
@@ -110,13 +153,7 @@ final class CoreManager {
         ipv6: false
         tcp-concurrent: true
         find-process-mode: off
-        dns:
-          enable: true
-          ipv6: false
-          enhanced-mode: redir-host
-          default-nameserver: [223.5.5.5, 119.29.29.29]
-          nameserver: ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"]
-          proxy-server-nameserver: ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"]
+        \(dnsYAML)
         \(ifaceLine)profile:
           store-selected: false
           store-fake-ip: false
@@ -183,9 +220,9 @@ final class CoreManager {
         return port
     }
 
-    func start(subscription: String, port: Int, interfaceName: String?) throws {
+    func start(subscription: String, port: Int, interfaceName: String?, dnsBlock: String? = nil) throws {
         guard let binary = Self.binaryURL else { throw CoreError.binaryMissing }
-        try writeConfig(subscription: subscription, port: port, interfaceName: interfaceName)
+        try writeConfig(subscription: subscription, port: port, interfaceName: interfaceName, dnsBlock: dnsBlock)
 
         try? fm.removeItem(atPath: socketPath)
         fm.createFile(atPath: logPath.path, contents: nil)
@@ -298,6 +335,23 @@ final class CoreManager {
         try? fm.removeItem(at: configPath)
     }
 
+    /// 内核日志里最近一次订阅拉取失败的原因（403 / 超时等），用于给用户明确的提示
+    func lastProviderError() -> String? {
+        guard let text = try? String(contentsOf: logPath, encoding: .utf8) else { return nil }
+        let hits = text.components(separatedBy: "\n").filter { $0.contains("provider") && $0.contains("error") }
+        guard let last = hits.last else { return nil }
+        if last.contains("403") || last.contains("401") {
+            return "订阅服务器拒绝了请求（403）：机场可能限制了订阅下载频次，请过几小时再试，或检查订阅链接 / 套餐是否过期"
+        }
+        if last.contains("timeout") || last.contains("deadline") {
+            return "连接订阅服务器超时：请检查网络，或稍后重试"
+        }
+        if let range = last.range(of: "error: ") {
+            return "订阅拉取失败：" + String(last[range.upperBound...]).prefix(120)
+        }
+        return nil
+    }
+
     func isListening(port: Int) -> Bool {
         runCommand("/usr/sbin/lsof", ["-nP", "-iTCP:\(port)", "-sTCP:LISTEN"]).contains("LISTEN")
     }
@@ -349,6 +403,18 @@ enum SelfTest {
         let client = ClashClient(socket: core.socketPath)
         let ready = core.waitUntilReady(timeout: 8)
         guard step(ready, ready ? "/version → \(client.version)" : "8 秒内未就绪") else { core.stop(); return 1 }
+        // 订阅自带 dns 段时，像 Booster.start 一样应用它并重启内核
+        if expectNodes, let block = CoreManager.dnsBlock(fromSubYaml: core.subYamlPath.path) {
+            _ = step(true, "订阅自带 dns 段（\(block.components(separatedBy: "\n").count) 行），应用后重启内核")
+            core.stop()
+            do {
+                try core.start(subscription: subscription, port: port,
+                               interfaceName: NetworkInfo.outboundInterface(), dnsBlock: block)
+            } catch {
+                print("   ✗ \(error.localizedDescription)"); return 1
+            }
+            _ = step(core.waitUntilReady(timeout: 8), "重启后就绪")
+        }
 
         print("[4/5] 拉取订阅（\(expectNodes ? "应成功" : "无效链接，应失败")）")
         let loaded = core.waitForProvider(timeout: expectNodes ? 12 : 3)
