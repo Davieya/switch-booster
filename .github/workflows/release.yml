@@ -5,6 +5,10 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "要发布到的 tag（例如 v2.1.2）"
+        required: true
 
 permissions:
   contents: write
@@ -32,8 +36,11 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" \
-            SwitchBooster.dmg SwitchBooster.app.zip \
-            --title "Switch Booster ${GITHUB_REF_NAME}" \
-            --generate-notes
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" SwitchBooster.dmg SwitchBooster.app.zip --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" SwitchBooster.dmg SwitchBooster.app.zip \
+              --title "Switch Booster $TAG" --generate-notes --repo "$GITHUB_REPOSITORY"
+          fi
