@@ -91,6 +91,7 @@ struct ProxiesResponse: Codable {
 
 struct ProviderResponse: Codable {
     var proxies: [ProxyInfo]?
+    var updatedAt: String?
 }
 
 struct DelayResponse: Codable {
@@ -105,16 +106,18 @@ struct ClashClient {
     let socket: String
 
     /// 返回 (HTTP 状态码, body)。PATCH/PUT 成功是 204 空 body，只有看状态码才能判断成败。
-    func send(_ path: String, method: String = "GET", body: [String: Any]? = nil) -> (status: Int, body: String)? {
+    func send(_ path: String, method: String = "GET", body: [String: Any]? = nil,
+              timeoutHint: TimeInterval? = nil) -> (status: Int, body: String)? {
         guard FileManager.default.fileExists(atPath: socket) else { return nil }
-        var args = ["-s", "--max-time", "5", "--unix-socket", socket,
+        let maxTime = Int((timeoutHint ?? 5).rounded(.up))
+        var args = ["-s", "--max-time", String(maxTime), "--unix-socket", socket,
                     "-X", method, "-w", "\n%{http_code}",
                     "http://localhost\(path)"]
         if let body, let data = try? JSONSerialization.data(withJSONObject: body),
            let text = String(data: data, encoding: .utf8) {
             args += ["-H", "Content-Type: application/json", "-d", text]
         }
-        let out = runCommand("/usr/bin/curl", args)
+        let out = runCommand("/usr/bin/curl", args, timeout: Double(maxTime) + 1)
         guard let newline = out.lastIndex(of: "\n") else { return nil }
         let status = Int(out[out.index(after: newline)...].trimmingCharacters(in: .whitespacesAndNewlines)) ?? -1
         let text = String(out[..<newline])
@@ -122,8 +125,10 @@ struct ClashClient {
     }
 
     /// 2xx 时返回 body（可能是空字符串），其余返回 nil。
-    func request(_ path: String, method: String = "GET", body: [String: Any]? = nil) -> String? {
-        guard let r = send(path, method: method, body: body), (200..<300).contains(r.status) else { return nil }
+    func request(_ path: String, method: String = "GET", body: [String: Any]? = nil,
+                 timeoutHint: TimeInterval? = nil) -> String? {
+        guard let r = send(path, method: method, body: body, timeoutHint: timeoutHint),
+              (200..<300).contains(r.status) else { return nil }
         return r.body
     }
 
@@ -138,6 +143,17 @@ struct ClashClient {
     func connections() -> ClashConnections? {
         guard let text = request("/connections"), let data = text.data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode(ClashConnections.self, from: data)
+    }
+
+    /// 逐节点测速：GET /providers/proxies/{provider}/{node}/healthcheck?url=&timeout=
+    /// （Clash Verge Rev 的 delayProxyByName / healthcheckNodeInProvider 走的就是这个接口）
+    func providerDelay(provider: String, node: String, url: String, timeoutMs: Int) -> Int? {
+        let enc = { (s: String) in s.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? s }
+        guard let text = request("/providers/proxies/\(provider)/\(enc(node))/healthcheck?url=\(enc(url))&timeout=\(timeoutMs)",
+                                 timeoutHint: Double(timeoutMs) / 1000 + 2),
+              let data = text.data(using: .utf8),
+              let resp = try? JSONDecoder().decode(DelayResponse.self, from: data) else { return nil }
+        return resp.delay
     }
 
     /// GET /group/{name}/delay：对某个分组做一次延迟测试（Auto 这种内置分组可用）
@@ -168,6 +184,19 @@ struct ClashClient {
               let data = text.data(using: .utf8),
               let resp = try? JSONDecoder().decode(ProviderResponse.self, from: data) else { return [] }
         return resp.proxies ?? []
+    }
+
+    /// 订阅缓存文件的更新时间（RFC3339）
+    func providerUpdatedAt(_ name: String) -> String? {
+        guard let text = request("/providers/proxies/\(name)"),
+              let data = text.data(using: .utf8),
+              let resp = try? JSONDecoder().decode(ProviderResponse.self, from: data) else { return nil }
+        return resp.updatedAt
+    }
+
+    /// PUT /providers/proxies/{name}：让内核立刻重新拉取订阅
+    func updateProvider(_ name: String) {
+        _ = request("/providers/proxies/\(name)", method: "PUT", timeoutHint: 30)
     }
 
     func providerProxies(_ name: String) -> [String] {

@@ -23,6 +23,12 @@ enum CoreError: LocalizedError {
 final class CoreManager {
     static let groupName = "Switch"
     static let autoGroupName = "Auto"
+    static let auto1xGroupName = "Auto-1x"
+    static let autoAllGroupName = "Auto-All"
+    /// 与 Clash Verge Rev 的默认测速地址一致，方便和它对照
+    static let delayTestURL = "http://cp.cloudflare.com/generate_204"
+    /// 订阅自动刷新间隔（秒）：每周拉一次；启动时缓存超过这个时长也会重新拉。想立刻更新用界面的「更新」按钮
+    static let subscriptionInterval = 7 * 24 * 3600
     static let providerName = "sub"
 
     /// 适合任天堂 CDN 的地区；自动选择只在这些节点里挑延迟最低的
@@ -104,6 +110,13 @@ final class CoreManager {
         ipv6: false
         tcp-concurrent: true
         find-process-mode: off
+        dns:
+          enable: true
+          ipv6: false
+          enhanced-mode: redir-host
+          default-nameserver: [223.5.5.5, 119.29.29.29]
+          nameserver: ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"]
+          proxy-server-nameserver: ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"]
         \(ifaceLine)profile:
           store-selected: false
           store-fake-ip: false
@@ -113,10 +126,11 @@ final class CoreManager {
             type: http
             url: \(Self.yamlString(subscription))
             path: sub.yaml
-            interval: 86400
+            proxy: DIRECT
+            interval: \(Self.subscriptionInterval)
             health-check:
               enable: true
-              url: https://www.gstatic.com/generate_204
+              url: \(Self.yamlString(Self.delayTestURL))
               interval: 600
 
         proxy-groups:
@@ -125,14 +139,26 @@ final class CoreManager {
             proxies: [\(Self.autoGroupName)]
             use: [\(CoreManager.providerName)]
           - name: \(Self.autoGroupName)
+            type: fallback
+            proxies: [\(Self.auto1xGroupName), \(Self.autoAllGroupName)]
+            url: \(Self.yamlString(Self.delayTestURL))
+            interval: 300
+          - name: \(Self.auto1xGroupName)
+            type: url-test
+            use: [\(CoreManager.providerName)]
+            filter: \(Self.yamlString(Self.regionFilter))
+            exclude-filter: \(Self.yamlString(Booster.infoNodePattern + "|" + Booster.expensiveNodePattern))
+            url: \(Self.yamlString(Self.delayTestURL))
+            interval: 300
+            tolerance: 50
+          - name: \(Self.autoAllGroupName)
             type: url-test
             use: [\(CoreManager.providerName)]
             filter: \(Self.yamlString(Self.regionFilter))
             exclude-filter: \(Self.yamlString(Booster.infoNodePattern))
-            url: https://www.gstatic.com/generate_204
+            url: \(Self.yamlString(Self.delayTestURL))
             interval: 300
             tolerance: 50
-            lazy: false
 
         rules:
           - MATCH,\(Self.groupName)
@@ -329,29 +355,23 @@ enum SelfTest {
         let nodes = client.providerProxies(CoreManager.providerName)
         guard step(loaded == expectNodes, "节点数 = \(nodes.count)") else { core.stop(); return 1 }
         if expectNodes {
-            let auto = client.group(CoreManager.autoGroupName)?.all ?? []
             let group = client.group(CoreManager.groupName)?.all ?? []
-            _ = step(!auto.isEmpty, "Auto 组过滤后 = \(auto)")
-            _ = step(group.count == nodes.count + 1, "Switch 组 = \(group)")
-            // 延迟测试：触发健康检查，等每个节点的 history 刷新
-            let before = Dictionary(uniqueKeysWithValues:
-                client.providerInfo(CoreManager.providerName).map { ($0.name ?? "", $0.history?.last?.time ?? "") })
-            client.healthCheck(provider: CoreManager.providerName)
-            var infos = client.providerInfo(CoreManager.providerName)
-            let deadline = Date().addingTimeInterval(15)
-            while Date() < deadline {
-                let fresh = infos.allSatisfy { ($0.history?.last?.time ?? "") != (before[$0.name ?? ""] ?? "") }
-                if !infos.isEmpty, fresh { break }
-                usleep(1_000_000)
-                infos = client.providerInfo(CoreManager.providerName)
-            }
-            let states = Booster.delayStates(from: infos)
-            for info in infos {
-                let s = states[info.name ?? ""]
-                _ = step(s != nil, "  \(info.name ?? "?") → \(s.map { if case .ms(let d) = $0 { return "\(d) ms" } else { return "超时" } } ?? "无记录")")
+            _ = step(group.count == nodes.count + 1, "Switch 组 = \(group.count) 项")
+            let auto = client.group(CoreManager.autoGroupName)
+            let autoNow = client.group(auto?.now ?? "")?.now ?? ""
+            _ = step(!(auto?.all ?? []).isEmpty, "Auto 链 = \(auto?.all ?? []) → 当前 \(auto?.now ?? "?") → 实际 \(autoNow)")
+            let before = client.providerUpdatedAt(CoreManager.providerName)
+            client.updateProvider(CoreManager.providerName)
+            sleep(1)
+            let after = client.providerUpdatedAt(CoreManager.providerName)
+            _ = step(before != nil && after != nil && before != after, "手动更新订阅：\(Booster.relativeTime(before) ?? "?") → \(Booster.relativeTime(after) ?? "?")")
+            let names = nodes.filter { !Booster.isInfoNode($0) }
+            let states = Booster.measureDelays(client: client, names: names) { _, _ in }
+            for name in names {
+                let st = states[name]
+                _ = step(st != nil, "  \(name) → \(st.map { if case .ms(let d) = $0 { return "\(d) ms" } else { return "超时" } } ?? "无记录")")
             }
         }
-
         print("[5/5] 停止并自检")
         core.stop()
         let checks = core.restoreChecks(port: port)

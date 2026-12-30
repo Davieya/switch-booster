@@ -407,8 +407,24 @@ struct ContentView: View {
                 Text(booster.subscriptionInfo.joined(separator: "  ·  "))
                     .font(.caption2).foregroundColor(.secondary)
                     .lineLimit(2)
-                    .padding(.top, 2)
             }
+            HStack(spacing: 6) {
+                Text("订阅更新于" + (booster.subscriptionUpdated.map { " \($0)" } ?? " 未知") + "，每周自动刷新")
+                    .font(.caption2).foregroundColor(.secondary)
+                Button {
+                    booster.updateSubscription()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.clockwise").font(.caption2)
+                        Text("更新").font(.caption)
+                    }
+                }
+                .buttonStyle(.link)
+                .disabled(booster.updatingSubscription)
+                .help("立刻重新拉取订阅并重测节点延迟")
+                Spacer()
+            }
+            .padding(.top, 2)
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 12).fill(cardFillFlat))
@@ -523,7 +539,7 @@ struct ContentView: View {
         switch state {
         case .ms(let d):
             return Text("\(d) ms").monospacedDigit()
-                .foregroundColor(d < 200 ? success : (d < 500 ? .orange : failure))
+                .foregroundColor(d < 250 ? success : (d < 400 ? accent : .orange))
         case .timeout:
             return Text("超时").foregroundColor(.secondary)
         }

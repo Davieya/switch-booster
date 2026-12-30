@@ -57,6 +57,9 @@ final class Booster: ObservableObject {
     @Published var peakRate: Double = 0
     /// 通过 clash://install-config?url= 链接传入、等待用户确认的订阅
     @Published var pendingSubscriptionURL = ""
+    /// 「订阅更新于 X 前」，nil 表示未知
+    @Published var subscriptionUpdated: String?
+    @Published var updatingSubscription = false
 
     var isBusy: Bool { phase == .starting || phase == .stopping }
     var isRunning: Bool { phase == .running }
@@ -80,6 +83,43 @@ final class Booster: ObservableObject {
 
     static func isInfoNode(_ name: String) -> Bool {
         name.range(of: infoNodePattern, options: .regularExpression) != nil
+    }
+
+    /// 高倍率节点（下载扣多倍流量）：自动选择时优先避开，但没有别的可用节点时仍会退而使用
+    static let expensiveNodePattern = "高倍率|\\[(?:[2-9]|\\d{2,})x\\]"
+
+    /// 按 Clash Verge Rev（src/services/delay.ts 的 checkListDelay）的方式测速：
+    /// 最多 10 个并发、节点之间随机错开 0–200ms、单节点超时 10 秒、超时重试一次、逐节点调内核接口。
+    /// 不用内核自带的整组健康检查——它把全部节点一起并发，在热点等慢网络下会全部超时。
+    @discardableResult
+    static func measureDelays(client: ClashClient, names: [String],
+                              progress: ((Int, Int) -> Void)? = nil) -> [String: DelayState] {
+        let width = min(10, max(1, names.count))
+        var result: [String: DelayState] = [:]
+        let lock = NSLock()
+        let group = DispatchGroup()
+        let semaphore = DispatchSemaphore(value: width)
+        for (index, name) in names.enumerated() {
+            group.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                _ = semaphore.wait(timeout: .now() + 600)
+                if index > 0 { usleep(UInt32.random(in: 0...200_000)) }
+                var ms = client.providerDelay(provider: CoreManager.providerName, node: name,
+                                              url: CoreManager.delayTestURL, timeoutMs: 10_000)
+                if ms == nil {
+                    ms = client.providerDelay(provider: CoreManager.providerName, node: name,
+                                              url: CoreManager.delayTestURL, timeoutMs: 10_000)
+                }
+                lock.lock()
+                result[name] = ms.map { DelayState.ms($0) } ?? .timeout
+                lock.unlock()
+                DispatchQueue.main.async { progress?(index + 1, names.count) }
+                semaphore.signal()
+                group.leave()
+            }
+        }
+        group.wait()
+        return result
     }
 
     init() {
@@ -176,6 +216,39 @@ final class Booster: ObservableObject {
         exitIP = "-"
         phase = .needsSubscription
         message = "已清除本 App 的全部数据"
+    }
+
+    /// 立即重新拉取订阅，然后重测一轮延迟
+    func updateSubscription() {
+        guard isRunning, !updatingSubscription else { return }
+        updatingSubscription = true
+        message = "正在更新订阅…"
+        let client = self.client
+        queue.async { [weak self] in
+            guard let self else { return }
+            client.updateProvider(CoreManager.providerName)
+            _ = self.core.waitForProvider(timeout: 20)
+            let updated = Self.relativeTime(client.providerUpdatedAt(CoreManager.providerName))
+            self.onMain {
+                self.updatingSubscription = false
+                self.subscriptionUpdated = updated
+                self.message = "订阅已更新，正在重新测试节点延迟…"
+                self.testAllDelays()
+            }
+        }
+    }
+
+    /// RFC3339 →「3 分钟前 / 2 小时前 / 5 天前」
+    static func relativeTime(_ rfc3339: String?) -> String? {
+        guard let rfc3339 else { return nil }
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let date = f.date(from: rfc3339) ?? ISO8601DateFormatter().date(from: rfc3339) else { return nil }
+        let sec = max(0, Int(Date().timeIntervalSince(date)))
+        if sec < 60 { return "\(sec) 秒前" }
+        if sec < 3600 { return "\(sec / 60) 分钟前" }
+        if sec < 86400 { return "\(sec / 3600) 小时前" }
+        return "\(sec / 86400) 天前"
     }
 
     // MARK: 开启 / 关闭
@@ -311,7 +384,7 @@ final class Booster: ObservableObject {
 
     // MARK: 节点
 
-    /// 对订阅里全部节点做一轮延迟测试：触发内核健康检查，等每个节点的 history 时间戳刷新
+    /// 对订阅里全部节点做一轮延迟测试（受控并发，见 measureDelays）
     func testAllDelays() {
         guard !testing else { return }
         testing = true
@@ -319,24 +392,10 @@ final class Booster: ObservableObject {
         let client = self.client
         queue.async { [weak self] in
             guard let self else { return }
-            let before = Dictionary(uniqueKeysWithValues:
-                client.providerInfo(CoreManager.providerName)
-                    .filter { !Self.isInfoNode($0.name ?? "") }
-                    .map { ($0.name ?? "", $0.history?.last?.time ?? "") })
-            client.healthCheck(provider: CoreManager.providerName)
-            var infos = client.providerInfo(CoreManager.providerName)
-                .filter { !Self.isInfoNode($0.name ?? "") }
-            let deadline = Date().addingTimeInterval(15)
-            while Date() < deadline {
-                let allFresh = infos.allSatisfy { info in
-                    (info.history?.last?.time ?? "") != (before[info.name ?? ""] ?? "")
-                }
-                if !infos.isEmpty, allFresh { break }
-                usleep(1_000_000)
-                infos = client.providerInfo(CoreManager.providerName)
-                    .filter { !Self.isInfoNode($0.name ?? "") }
+            let names = client.providerProxies(CoreManager.providerName).filter { !Self.isInfoNode($0) }
+            let result = Self.measureDelays(client: client, names: names) { done, total in
+                self.message = "正在测试节点延迟 \(done)/\(total)…"
             }
-            let result = Self.delayStates(from: infos)
             let ok = result.values.filter { if case .ms = $0 { return true } else { return false } }.count
             let best = result.values.compactMap { state -> Int? in
                 if case .ms(let d) = state { return d } else { return nil }
@@ -345,8 +404,8 @@ final class Booster: ObservableObject {
                 self.delays.merge(result) { _, new in new }
                 self.testing = false
                 self.message = ok == 0
-                    ? "测速完成：\(infos.count) 个节点全部超时"
-                    : "测速完成：\(ok)/\(infos.count) 个节点可用，最低 \(best ?? 0) ms"
+                    ? "测速完成：\(names.count) 个节点全部超时。可能是机场节点暂时不可用，或当前网络（如手机热点）连不上节点入口——换回常用 Wi-Fi 再试"
+                    : "测速完成：\(ok)/\(names.count) 个节点可用，最低 \(best ?? 0) ms"
             }
         }
     }
@@ -415,12 +474,20 @@ final class Booster: ObservableObject {
             let bytesPerSecond = Double(max(0, delta)) / 2
 
             var exit: String?
-            if self.tick % 15 == 0 { exit = client.exitIP(port: self.port) }
+            var updatedAt: String?
+            if self.tick % 15 == 0 {
+                exit = client.exitIP(port: self.port)
+                updatedAt = Self.relativeTime(client.providerUpdatedAt(CoreManager.providerName))
+            }
             let group = client.group(CoreManager.groupName)
             // 套餐信息伪节点不进节点列表
             let names = (group?.all ?? []).filter { $0 == CoreManager.autoGroupName || !Self.isInfoNode($0) }
             let now = group?.now
-            let autoNowRaw = client.group(CoreManager.autoGroupName)?.now ?? ""
+            var autoNowRaw = client.group(CoreManager.autoGroupName)?.now ?? ""
+            // Auto 是 fallback 组，指向 Auto-1x / Auto-All，再取一层才是实际节点
+            if autoNowRaw == CoreManager.auto1xGroupName || autoNowRaw == CoreManager.autoAllGroupName {
+                autoNowRaw = client.group(autoNowRaw)?.now ?? autoNowRaw
+            }
             let autoNow = autoNowRaw == "COMPATIBLE" ? "" : autoNowRaw
             let providerInfos = client.providerInfo(CoreManager.providerName)
             // 从 history 里拿内核健康检查记录的延迟，作为没手动测过时的兜底
@@ -452,11 +519,12 @@ final class Booster: ObservableObject {
                 self.showTroubleshoot = self.isRunning && sip == nil
                     && Date().timeIntervalSince(self.runningSince ?? Date()) > 20
                 if let now, !now.isEmpty { self.currentNode = now }
-                self.autoNode = autoNow ?? ""
+                self.autoNode = autoNow
                 for (name, state) in history where self.delays[name] == nil {
                     self.delays[name] = state
                 }
                 if let exit, !exit.isEmpty { self.exitIP = exit }
+                if let updatedAt { self.subscriptionUpdated = updatedAt }
             }
         }
     }
