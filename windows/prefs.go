@@ -90,6 +90,7 @@ type Prefs struct {
 	Port            int    `json:"port"`
 	LastGuideIP     string `json:"lastGuideIP"`
 	LastGuidePort   int    `json:"lastGuidePort"`
+	AirportDNS      string `json:"airportDNS"` // 订阅自带的 dns 段（机场专用 DoH 等）
 }
 
 const defaultPort = 17897

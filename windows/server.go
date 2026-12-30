@@ -39,6 +39,7 @@ func (a *App) startServer() (string, error) {
 	mux.HandleFunc("/api/stop", a.withToken(a.apiStop))
 	mux.HandleFunc("/api/select", a.withToken(a.apiSelect))
 	mux.HandleFunc("/api/test", a.withToken(a.apiTest))
+	mux.HandleFunc("/api/update", a.withToken(a.apiUpdate))
 	mux.HandleFunc("/api/edit", a.withToken(a.apiEdit))
 	mux.HandleFunc("/api/cancel", a.withToken(a.apiCancel))
 	mux.HandleFunc("/api/clear", a.withToken(a.apiClear))
@@ -149,6 +150,11 @@ func (a *App) apiEdit(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) apiCancel(w http.ResponseWriter, r *http.Request) {
 	a.cancelEditSubscription()
+	writeJSON(w, a.snapshot())
+}
+
+func (a *App) apiUpdate(w http.ResponseWriter, r *http.Request) {
+	a.updateSubscription()
 	writeJSON(w, a.snapshot())
 }
 

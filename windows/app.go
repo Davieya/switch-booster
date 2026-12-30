@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"math/rand"
 	"net"
 	"net/url"
 	"os"
@@ -12,7 +14,7 @@ import (
 	"time"
 )
 
-const version = "2.1.0"
+const version = "2.2.0"
 
 type Phase string
 
@@ -39,33 +41,35 @@ type Profile struct {
 
 // 给前端的完整快照
 type State struct {
-	Phase              Phase                 `json:"phase"`
-	Message            string                `json:"message"`
-	HasSubscription    bool                  `json:"hasSubscription"`
-	SubscriptionHost   string                `json:"subscriptionHost"`
-	MacIP              string                `json:"macIP"`
-	Port               int                   `json:"port"`
-	SwitchIP           string                `json:"switchIP"`
-	Connections        int                   `json:"connections"`
-	RateMBs            float64               `json:"rateMBs"`
-	RateMbps           float64               `json:"rateMbps"`
-	TotalMB            float64               `json:"totalMB"`
-	PeakRate           float64               `json:"peakRate"`
-	NodeNames          []string              `json:"nodeNames"`
-	CurrentNode        string                `json:"currentNode"`
-	AutoNode           string                `json:"autoNode"`
-	Delays             map[string]DelayState `json:"delays"`
-	Testing            bool                  `json:"testing"`
-	ExitIP             string                `json:"exitIP"`
-	RestoreLines       []CheckLine           `json:"restoreLines"`
-	RestorePassed      bool                  `json:"restorePassed"`
-	ErrorText          string                `json:"errorText"`
-	AddressUnchanged   bool                  `json:"addressUnchanged"`
-	NintendoTraffic    bool                  `json:"nintendoTraffic"`
-	ShowTroubleshoot   bool                  `json:"showTroubleshoot"`
-	SubscriptionInfo   []string              `json:"subscriptionInfo"`
-	ClashVergeProfiles []Profile             `json:"clashVergeProfiles"`
-	Version            string                `json:"version"`
+	Phase                Phase                 `json:"phase"`
+	Message              string                `json:"message"`
+	HasSubscription      bool                  `json:"hasSubscription"`
+	SubscriptionHost     string                `json:"subscriptionHost"`
+	MacIP                string                `json:"macIP"`
+	Port                 int                   `json:"port"`
+	SwitchIP             string                `json:"switchIP"`
+	Connections          int                   `json:"connections"`
+	RateMBs              float64               `json:"rateMBs"`
+	RateMbps             float64               `json:"rateMbps"`
+	TotalMB              float64               `json:"totalMB"`
+	PeakRate             float64               `json:"peakRate"`
+	NodeNames            []string              `json:"nodeNames"`
+	CurrentNode          string                `json:"currentNode"`
+	AutoNode             string                `json:"autoNode"`
+	Delays               map[string]DelayState `json:"delays"`
+	Testing              bool                  `json:"testing"`
+	ExitIP               string                `json:"exitIP"`
+	RestoreLines         []CheckLine           `json:"restoreLines"`
+	RestorePassed        bool                  `json:"restorePassed"`
+	ErrorText            string                `json:"errorText"`
+	AddressUnchanged     bool                  `json:"addressUnchanged"`
+	NintendoTraffic      bool                  `json:"nintendoTraffic"`
+	ShowTroubleshoot     bool                  `json:"showTroubleshoot"`
+	SubscriptionInfo     []string              `json:"subscriptionInfo"`
+	SubscriptionUpdated  string                `json:"subscriptionUpdated"` // 「订阅更新于 X 前」
+	UpdatingSubscription bool                  `json:"updatingSubscription"`
+	ClashVergeProfiles   []Profile             `json:"clashVergeProfiles"`
+	Version              string                `json:"version"`
 }
 
 var infoNodeRe = regexp.MustCompile(infoNodePattern)
@@ -264,7 +268,7 @@ func (a *App) start() {
 	go func() {
 		port := a.core.findFreePort(prefPort)
 		a.core.port = port
-		if err := a.core.start(sub, ""); err != nil {
+		if err := a.core.start(sub, "", a.prefs.AirportDNS); err != nil {
 			a.core.stop()
 			a.fail(err.Error())
 			return
@@ -283,10 +287,31 @@ func (a *App) start() {
 			return
 		}
 		a.set(func(s *State) { s.Message = "正在拉取订阅节点…" })
-		if !a.core.waitProvider(15 * time.Second) {
+		if !a.core.waitProvider(20 * time.Second) {
+			msg := a.core.lastProviderError()
+			if msg == "" {
+				msg = "订阅里没有拉到任何节点：请检查订阅链接是否正确、机场是否可访问"
+			}
 			a.core.stop()
-			a.fail("订阅里没有拉到任何节点：请检查订阅链接是否正确、机场是否可访问")
+			a.fail(msg)
 			return
+		}
+		// 订阅自带 dns 段（机场专用 DoH）：和 Clash Verge 一样应用它，再用它重启一次内核
+		if block := dnsBlockFromSubYaml(a.core.subYamlPath()); block != "" && block != a.prefs.AirportDNS {
+			a.prefs.AirportDNS = block
+			a.prefs.save(a.dir)
+			a.set(func(s *State) { s.Message = "检测到订阅自带 DNS 配置，正在应用…" })
+			a.core.stop()
+			if err := a.core.start(sub, "", block); err != nil {
+				a.core.stop()
+				a.fail(err.Error())
+				return
+			}
+			if !a.core.waitReady(10*time.Second) || !a.core.waitProvider(20*time.Second) {
+				a.core.stop()
+				a.fail("应用订阅 DNS 后内核未能启动")
+				return
+			}
 		}
 		if node != "" && node != autoGroupName {
 			a.core.client().selectNode(groupName, node)
@@ -400,33 +425,15 @@ func (a *App) testDelays() {
 	a.set(func(s *State) { s.Testing = true; s.Message = "正在测试节点延迟…" })
 	go func() {
 		c := a.core.client()
-		before := map[string]string{}
+		var names []string
 		for _, p := range c.providerInfo() {
-			if len(p.History) > 0 {
-				before[p.Name] = p.History[len(p.History)-1].Time
+			if !isInfoNode(p.Name) {
+				names = append(names, p.Name)
 			}
 		}
-		c.healthCheck()
-		var infos []ProxyInfo
-		deadline := time.Now().Add(15 * time.Second)
-		for time.Now().Before(deadline) {
-			time.Sleep(time.Second)
-			infos = filterRealNodes(c.providerInfo())
-			fresh := len(infos) > 0
-			for _, p := range infos {
-				t := ""
-				if len(p.History) > 0 {
-					t = p.History[len(p.History)-1].Time
-				}
-				if t == before[p.Name] {
-					fresh = false
-				}
-			}
-			if fresh {
-				break
-			}
-		}
-		result := delayStates(infos)
+		result := measureDelays(c, names, func(done, total int) {
+			a.set(func(s *State) { s.Message = fmt.Sprintf("正在测试节点延迟 %d/%d…", done, total) })
+		})
 		ok, best := 0, 0
 		for _, d := range result {
 			if d.Ms > 0 {
@@ -442,12 +449,99 @@ func (a *App) testDelays() {
 			}
 			s.Testing = false
 			if ok == 0 {
-				s.Message = "测速完成：" + itoa(len(infos)) + " 个节点全部超时"
+				s.Message = "测速完成：" + itoa(len(names)) + " 个节点全部超时。可能是机场节点暂时不可用，或当前网络（如手机热点）连不上节点入口——换回常用 Wi-Fi 再试"
 			} else {
-				s.Message = "测速完成：" + itoa(ok) + "/" + itoa(len(infos)) + " 个节点可用，最低 " + itoa(best) + " ms"
+				s.Message = "测速完成：" + itoa(ok) + "/" + itoa(len(names)) + " 个节点可用，最低 " + itoa(best) + " ms"
 			}
 		})
 	}()
+}
+
+// measureDelays 按 Clash Verge Rev（src/services/delay.ts 的 checkListDelay）的方式测速：
+// 最多 10 个并发、节点之间随机错开 0–200ms、单节点超时 10 秒、超时重试一次、逐节点调内核接口。
+// 不用内核自带的整组健康检查——它把全部节点一起并发，在热点等慢网络下会全部超时。
+func measureDelays(c *mihomo, names []string, progress func(done, total int)) map[string]DelayState {
+	width := len(names)
+	if width > 10 {
+		width = 10
+	}
+	if width < 1 {
+		width = 1
+	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, width)
+	result := map[string]DelayState{}
+	for i, name := range names {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(i int, name string) {
+			defer func() { <-sem; wg.Done() }()
+			if i > 0 {
+				time.Sleep(time.Duration(rand.Intn(200)) * time.Millisecond)
+			}
+			ms, ok := c.providerDelay(providerName, name, delayTestURL, 10_000)
+			if !ok {
+				ms, ok = c.providerDelay(providerName, name, delayTestURL, 10_000)
+			}
+			mu.Lock()
+			if ok {
+				result[name] = DelayState{Ms: ms}
+			} else {
+				result[name] = DelayState{Timeout: true}
+			}
+			mu.Unlock()
+			if progress != nil {
+				progress(i+1, len(names))
+			}
+		}(i, name)
+	}
+	wg.Wait()
+	return result
+}
+
+// updateSubscription 立刻重新拉取订阅，然后重测一轮延迟
+func (a *App) updateSubscription() {
+	if a.phase() != PhaseRunning || a.snapshot().UpdatingSubscription {
+		return
+	}
+	a.set(func(s *State) { s.UpdatingSubscription = true; s.Message = "正在更新订阅…" })
+	go func() {
+		c := a.core.client()
+		c.updateProvider(providerName)
+		_ = a.core.waitProvider(20 * time.Second)
+		updated := relativeTime(c.providerUpdatedAt(providerName))
+		a.set(func(s *State) {
+			s.UpdatingSubscription = false
+			s.SubscriptionUpdated = updated
+			s.Message = "订阅已更新，正在重新测试节点延迟…"
+		})
+		a.testDelays()
+	}()
+}
+
+// relativeTime RFC3339 →「3 分钟前 / 2 小时前 / 5 天前」
+func relativeTime(rfc3339 string) string {
+	if rfc3339 == "" {
+		return ""
+	}
+	t, err := time.Parse(time.RFC3339Nano, rfc3339)
+	if err != nil {
+		return ""
+	}
+	sec := int(time.Since(t).Seconds())
+	if sec < 0 {
+		sec = 0
+	}
+	switch {
+	case sec < 60:
+		return itoa(sec) + " 秒前"
+	case sec < 3600:
+		return itoa(sec/60) + " 分钟前"
+	case sec < 86400:
+		return itoa(sec/3600) + " 小时前"
+	}
+	return itoa(sec/86400) + " 天前"
 }
 
 func filterRealNodes(infos []ProxyInfo) []ProxyInfo {
@@ -537,8 +631,15 @@ func (a *App) refresh() {
 			}
 		}
 	}
-	if g := c.group(autoGroupName); g != nil && g.Now != "COMPATIBLE" {
+	if g := c.group(autoGroupName); g != nil {
 		autoNow = g.Now
+		// Auto 是 fallback 组，指向 Auto-1x / Auto-All，再取一层才是实际节点
+		if autoNow == auto1xGroupName || autoNow == autoAllGroupName {
+			autoNow = c.group(autoNow).Now
+		}
+		if autoNow == "COMPATIBLE" {
+			autoNow = ""
+		}
 	}
 	providerInfos := c.providerInfo()
 	history := delayStates(providerInfos)
@@ -549,9 +650,10 @@ func (a *App) refresh() {
 		}
 	}
 
-	exit := ""
+	exit, updated := "", ""
 	if a.tick%15 == 0 {
 		exit = c.exitIP(a.core.port)
+		updated = relativeTime(c.providerUpdatedAt(providerName))
 	}
 
 	totalMB := float64(a.total) / 1048576
@@ -594,6 +696,9 @@ func (a *App) refresh() {
 		s.ShowTroubleshoot = s.Phase == PhaseRunning && a.knownSwitchIP == "" && time.Since(a.runningSince) > 20*time.Second
 		if exit != "" {
 			s.ExitIP = exit
+		}
+		if updated != "" {
+			s.SubscriptionUpdated = updated
 		}
 	})
 }

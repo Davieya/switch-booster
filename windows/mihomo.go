@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -30,7 +31,8 @@ type ProxyInfo struct {
 }
 
 type ProviderResp struct {
-	Proxies []ProxyInfo `json:"proxies"`
+	Proxies   []ProxyInfo `json:"proxies"`
+	UpdatedAt string      `json:"updatedAt"`
 }
 
 type ConnMeta struct {
@@ -64,6 +66,10 @@ func newMihomo(port int, secret string) *mihomo {
 }
 
 func (m *mihomo) do(method, path string, body any, out any) error {
+	return m.doCtx(context.Background(), method, path, body, out)
+}
+
+func (m *mihomo) doCtx(ctx context.Context, method, path string, body any, out any) error {
 	var rdr io.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
@@ -77,7 +83,14 @@ func (m *mihomo) do(method, path string, body any, out any) error {
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := m.client.Do(req)
+	client := m.client
+	if _, ok := ctx.Deadline(); ok {
+		// 带上下文超时的请求（如单节点测速可达 10 秒）不受客户端全局 6 秒超时限制
+		c := *m.client
+		c.Timeout = 0
+		client = &c
+	}
+	resp, err := client.Do(req.WithContext(ctx))
 	if err != nil {
 		return err
 	}
@@ -128,6 +141,37 @@ func (m *mihomo) selectNode(group, name string) {
 
 func (m *mihomo) healthCheck() {
 	_ = m.do("GET", "/providers/proxies/"+providerName+"/healthcheck", nil, nil)
+}
+
+// 逐节点测速：GET /providers/proxies/{provider}/{node}/healthcheck?url=&timeout=
+// （Clash Verge Rev 的 delayProxyByName / healthcheckNodeInProvider 走的就是这个接口）
+func (m *mihomo) providerDelay(provider, node, testURL string, timeoutMs int) (int, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutMs)*time.Millisecond+3*time.Second)
+	defer cancel()
+	var r struct {
+		Delay int `json:"delay"`
+	}
+	err := m.doCtx(ctx, "GET", fmt.Sprintf("/providers/proxies/%s/%s/healthcheck?url=%s&timeout=%d",
+		provider, url.PathEscape(node), url.PathEscape(testURL), timeoutMs), nil, &r)
+	if err != nil || r.Delay <= 0 {
+		return 0, false
+	}
+	return r.Delay, true
+}
+
+// PUT /providers/proxies/{name}：让内核立刻重新拉取订阅
+func (m *mihomo) updateProvider(provider string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	_ = m.doCtx(ctx, "PUT", "/providers/proxies/"+provider, nil, nil)
+}
+
+func (m *mihomo) providerUpdatedAt(provider string) string {
+	var r ProviderResp
+	if m.do("GET", "/providers/proxies/"+provider, nil, &r) != nil {
+		return ""
+	}
+	return r.UpdatedAt
 }
 
 func (m *mihomo) connections() []Conn {

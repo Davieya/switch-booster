@@ -54,7 +54,7 @@ body{display:flex;justify-content:center;padding:24px 16px 40px}
 .iconbtn{width:22px;height:22px;border:0;background:none;color:var(--accent);cursor:pointer;font-size:14px;padding:0}
 .spin{width:12px;height:12px;border-radius:50%;border:2px solid rgba(92,128,250,.3);border-top-color:var(--accent);display:inline-block;animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
-.dl{font-size:11px;font-variant-numeric:tabular-nums}.dl.g{color:var(--success)}.dl.o{color:var(--orange)}.dl.r{color:var(--failure)}.dl.t{color:var(--secondary)}
+.dl{font-size:11px;font-variant-numeric:tabular-nums}.dl.g{color:var(--success)}.dl.b{color:var(--accent)}.dl.o{color:var(--orange)}.dl.r{color:var(--failure)}.dl.t{color:var(--secondary)}
 .check .h{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--success);margin-bottom:6px}
 .check .h.bad{color:var(--failure)}.check .line{font-size:11px;color:var(--secondary);line-height:16px}.check .line b{color:var(--success);font-weight:600}.check .line b.bad{color:var(--orange)}
 .check .foot{font-size:11px;color:var(--secondary);margin-top:6px}

@@ -21,7 +21,8 @@ function toast(t) {
   clearTimeout(toast._t); toast._t = setTimeout(() => el.classList.add('hidden'), 2200);
 }
 
-function delayCls(d) { return d ? (d.timeout ? 't' : d.ms < 200 ? 'g' : d.ms < 500 ? 'o' : 'r') : 't'; }
+// 与 Clash Verge 一致：<250 绿、<400 蓝、≥400 橙、超时灰
+function delayCls(d) { return d ? (d.timeout ? 't' : d.ms < 250 ? 'g' : d.ms < 400 ? 'b' : 'o') : 't'; }
 function delayText(d) { return d ? (d.timeout ? '超时' : d.ms + ' ms') : '未测'; }
 function fmt(n, w) { return Number(n || 0).toFixed(w); }
 
@@ -82,6 +83,7 @@ function mainContent() {
     h += detailsCard();
   }
   if (S.restoreLines && S.restoreLines.length) h += restoreCard();
+  if (S.subscriptionUpdated) h += `<div class="small" style="display:flex;justify-content:center;gap:8px;align-items:center;margin:-4px 0 2px"><span>订阅更新于 ${esc(S.subscriptionUpdated)} 前</span><button class="lnk" data-act="update" ${busy || S.updatingSubscription ? 'disabled' : ''}>${S.updatingSubscription ? '更新中…' : '更新'}</button></div>`;
   h += '<div class="footer">';
   if (!running && !busy) h += '<button class="lnk" data-act="edit">修改订阅</button>';
   h += '<span class="sp"></span>';
@@ -176,6 +178,7 @@ function bind() {
         else if (act === 'stop') await api('/api/stop', {});
         else if (act === 'edit') { await api('/api/edit', {}); }
         else if (act === 'test') { await api('/api/test', {}); return; }
+        else if (act === 'update') { await api('/api/update', {}); return; }
         else if (act === 'clear') { if (confirm('确认清除本 App 的全部数据？会删除保存在本机的订阅链接、节点偏好和缓存。不影响系统设置，也不影响 Clash Verge。')) await api('/api/clear', {}); else return; }
         else if (act === 'quit') { await api('/api/quit', {}); document.body.innerHTML = '<div class="card" style="margin-top:40px">已退出，可以关闭此页面。</div>'; return; }
         else if (act === 'picker') { panelOpen = !panelOpen; renderPanel(); return; }

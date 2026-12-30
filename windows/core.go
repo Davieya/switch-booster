@@ -24,12 +24,30 @@ var mihomoZip []byte
 var mihomoZipSHA string
 
 const (
-	groupName       = "Switch"
-	autoGroupName   = "Auto"
-	providerName    = "sub"
-	regionFilter    = "(?i)港|hk|hong|日|jp|japan|新|sg|singapore|台|tw|taiwan|韩|kr|korea|🇭🇰|🇯🇵|🇸🇬|🇹🇼|🇰🇷"
-	infoNodePattern = "(?i)剩余|到期|重置|过期|流量|官网|订阅|公告|expire|traffic|reset|update"
+	groupName        = "Switch"
+	autoGroupName    = "Auto"
+	auto1xGroupName  = "Auto-1x"
+	autoAllGroupName = "Auto-All"
+	providerName     = "sub"
+	regionFilter     = "(?i)港|hk|hong|日|jp|japan|新|sg|singapore|台|tw|taiwan|韩|kr|korea|🇭🇰|🇯🇵|🇸🇬|🇹🇼|🇰🇷"
+	infoNodePattern  = "(?i)剩余|到期|重置|过期|流量|官网|订阅|公告|客服|expire|traffic|reset|update"
+	// 高倍率节点（下载扣多倍流量）：自动选择时优先避开，没有别的可用节点时仍会退而使用
+	expensivePattern = `高倍率|\[(?:[2-9]|\d{2,})x\]`
+	// 与 Clash Verge Rev 的默认测速地址一致，方便和它对照
+	delayTestURL = "http://cp.cloudflare.com/generate_204"
+	// 订阅自动刷新间隔：每周；启动时缓存超过这个时长也会重新拉。想立刻更新用界面的「更新」按钮
+	subscriptionInterval = 7 * 24 * 3600
 )
+
+// 默认 DNS：公共 DoH（IP 直连，不依赖系统 DNS）
+const defaultDNSBlock = `dns:
+  enable: true
+  ipv6: false
+  enhanced-mode: redir-host
+  default-nameserver: [223.5.5.5, 119.29.29.29]
+  nameserver: ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"]
+  proxy-server-nameserver: ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"]
+`
 
 type CheckLine struct {
 	Label string `json:"label"`
@@ -44,9 +62,8 @@ type Core struct {
 	secret  string
 	cmd     *exec.Cmd
 	logFile *os.File
-
-	mu     sync.Mutex
-	exited bool
+	mu      sync.Mutex
+	exited  bool
 }
 
 func newCore(dir string) *Core { return &Core{dir: dir} }
@@ -83,17 +100,96 @@ func (c *Core) ensureBinary() error {
 	return nil
 }
 
-func (c *Core) configPath() string { return filepath.Join(c.dir, "config.yaml") }
-func (c *Core) pidPath() string    { return filepath.Join(c.dir, "mihomo.pid") }
-func (c *Core) logPath() string    { return filepath.Join(c.dir, "mihomo.log") }
+func (c *Core) configPath() string  { return filepath.Join(c.dir, "config.yaml") }
+func (c *Core) pidPath() string     { return filepath.Join(c.dir, "mihomo.pid") }
+func (c *Core) logPath() string     { return filepath.Join(c.dir, "mihomo.log") }
+func (c *Core) subYamlPath() string { return filepath.Join(c.dir, "sub.yaml") }
 
 func (c *Core) client() *mihomo { return newMihomo(c.ctlPort, c.secret) }
 
-// 生成内核配置。只有 config.yaml 是「运行时」的，关闭时会被删除。
-func (c *Core) writeConfig(subscription, iface string) error {
+// dnsBlockFromSubYaml 从订阅缓存里取出顶格的 dns: 段（机场常用 nameserver-policy 指定专用 DoH，
+// 节点域名只有用它才解析得到正确 IP——Clash Verge 导入订阅时就是应用这一段）。
+// 去掉 listen:（不在本机开 DNS 服务），确保 enable: true。没有 dns 段返回空串。
+func dnsBlockFromSubYaml(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var lines []string
+	inside := false
+	for _, raw := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(raw, "dns:") {
+			inside = true
+			lines = append(lines, "dns:")
+			continue
+		}
+		if !inside {
+			continue
+		}
+		if raw != "" && !strings.HasPrefix(raw, " ") && !strings.HasPrefix(raw, "\t") && !strings.HasPrefix(raw, "#") {
+			break // 下一个顶层键
+		}
+		t := strings.TrimSpace(raw)
+		if strings.HasPrefix(t, "listen:") || strings.HasPrefix(t, "#") {
+			continue
+		}
+		lines = append(lines, raw)
+	}
+	if len(lines) < 2 {
+		return ""
+	}
+	block := strings.Join(lines, "\n")
+	if !strings.Contains(block, "enable:") {
+		block += "\n  enable: true"
+	} else {
+		block = strings.ReplaceAll(block, "enable: false", "enable: true")
+	}
+	return block
+}
+
+// lastProviderError 返回内核日志里最近一次订阅拉取失败的原因（403 / 超时等），给用户看得懂的提示
+func (c *Core) lastProviderError() string {
+	b, err := os.ReadFile(c.logPath())
+	if err != nil {
+		return ""
+	}
+	var hits []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if strings.Contains(l, "provider") && strings.Contains(l, "error") {
+			hits = append(hits, l)
+		}
+	}
+	if len(hits) == 0 {
+		return ""
+	}
+	last := hits[len(hits)-1]
+	switch {
+	case strings.Contains(last, "403") || strings.Contains(last, "401"):
+		return "订阅服务器拒绝了请求（403）：机场可能限制了订阅下载频次，请过几小时再试，或检查订阅链接 / 套餐是否过期"
+	case strings.Contains(last, "timeout") || strings.Contains(last, "deadline"):
+		return "连接订阅服务器超时：请检查网络，或稍后重试"
+	}
+	if i := strings.Index(last, "error: "); i >= 0 && i+7 < len(last) {
+		return "订阅拉取失败：" + last[i+7:min(len(last), i+120)]
+	}
+	return ""
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+// 生成内核配置。只有 config.yaml 是「运行时」的，关闭时会被删除。dnsBlock 为空时用公共 DoH 默认值。
+func (c *Core) writeConfig(subscription, iface, dnsBlock string) error {
 	ifaceLine := ""
 	if iface != "" {
 		ifaceLine = fmt.Sprintf("interface-name: %q\n", iface)
+	}
+	if strings.TrimSpace(dnsBlock) == "" {
+		dnsBlock = defaultDNSBlock
 	}
 	yaml := fmt.Sprintf(`# 由 Switch Booster 自动生成，关闭加速时删除。
 # 这个内核只服务局域网里的 Switch：不开 TUN、不设系统代理，电脑自己的流量不经过它。
@@ -107,6 +203,7 @@ log-level: info
 ipv6: false
 tcp-concurrent: true
 find-process-mode: off
+%s
 %sprofile:
   store-selected: false
   store-fake-ip: false
@@ -116,12 +213,12 @@ proxy-providers:
     type: http
     url: %q
     path: sub.yaml
-    interval: 86400
+    proxy: DIRECT
+    interval: %d
     health-check:
       enable: true
-      url: https://www.gstatic.com/generate_204
+      url: %q
       interval: 600
-      lazy: false
 
 proxy-groups:
   - name: %s
@@ -129,22 +226,36 @@ proxy-groups:
     proxies: [%s]
     use: [%s]
   - name: %s
+    type: fallback
+    proxies: [%s, %s]
+    url: %q
+    interval: 300
+  - name: %s
     type: url-test
     use: [%s]
     filter: %q
     exclude-filter: %q
-    url: https://www.gstatic.com/generate_204
+    url: %q
     interval: 300
     tolerance: 50
-    lazy: false
+  - name: %s
+    type: url-test
+    use: [%s]
+    filter: %q
+    exclude-filter: %q
+    url: %q
+    interval: 300
+    tolerance: 50
 
 rules:
   - MATCH,%s
 `,
-		c.port, c.ctlPort, c.secret, ifaceLine,
-		providerName, subscription,
+		c.port, c.ctlPort, c.secret, dnsBlock, ifaceLine,
+		providerName, subscription, subscriptionInterval, delayTestURL,
 		groupName, autoGroupName, providerName,
-		autoGroupName, providerName, regionFilter, infoNodePattern,
+		autoGroupName, auto1xGroupName, autoAllGroupName, delayTestURL,
+		auto1xGroupName, providerName, regionFilter, infoNodePattern+"|"+expensivePattern, delayTestURL,
+		autoAllGroupName, providerName, regionFilter, infoNodePattern, delayTestURL,
 		groupName)
 	_ = os.MkdirAll(c.dir, 0o700)
 	return os.WriteFile(c.configPath(), []byte(yaml), 0o600)
@@ -174,7 +285,7 @@ func randomSecret() string {
 	return hex.EncodeToString(b)
 }
 
-func (c *Core) start(subscription, iface string) error {
+func (c *Core) start(subscription, iface, dnsBlock string) error {
 	if os.Getenv("SWITCH_BOOSTER_CORE") == "" {
 		if err := c.ensureBinary(); err != nil {
 			return err
@@ -188,7 +299,7 @@ func (c *Core) start(subscription, iface string) error {
 	c.ctlPort = l.Addr().(*net.TCPAddr).Port
 	_ = l.Close()
 	c.secret = randomSecret()
-	if err := c.writeConfig(subscription, iface); err != nil {
+	if err := c.writeConfig(subscription, iface, dnsBlock); err != nil {
 		return err
 	}
 	_ = os.Remove(c.pidPath())
