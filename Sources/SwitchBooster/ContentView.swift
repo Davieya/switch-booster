@@ -296,7 +296,7 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("端口").font(.caption2).foregroundColor(.secondary)
-                    Text("\(booster.port)")
+                    Text(verbatim: String(booster.port))
                         .font(.system(size: 22, weight: .bold, design: .rounded))
                         .foregroundColor(accent)
                         .textSelection(.enabled)
@@ -323,7 +323,7 @@ struct ContentView: View {
                 .font(.subheadline).fontWeight(.semibold).foregroundColor(.orange)
             VStack(alignment: .leading, spacing: 4) {
                 Text("1. Switch 和这台 Mac 连的是同一个 Wi-Fi，而且不是访客网络")
-                Text("2. Switch 代理设置里的地址 = \(booster.macIP)，端口 = \(booster.port)")
+                Text(verbatim: "2. Switch 代理设置里的地址 = \(booster.macIP)，端口 = \(booster.port)")
                 Text("3. 路由器没开「AP 隔离 / 客户端隔离」（访客网络通常默认开着）")
                 Text("4. macOS 防火墙允许了 Switch Booster 的内核接受传入连接")
             }
@@ -345,7 +345,7 @@ struct ContentView: View {
                 Text("Switch 已连接").font(.callout).fontWeight(.semibold).foregroundColor(success)
                 Text(booster.switchIP).font(.system(.callout, design: .monospaced))
                 Spacer()
-                Text("代理地址 \(booster.macIP):\(booster.port)")
+                Text(verbatim: "代理地址 \(booster.macIP):\(booster.port)")
                     .font(.caption).foregroundColor(.secondary).lineLimit(1)
                 Image(systemName: "chevron.right").font(.caption2).foregroundColor(.secondary)
             }
@@ -363,7 +363,7 @@ struct ContentView: View {
                 Label("Switch 实时下载", systemImage: "arrow.down.circle.fill")
                     .font(.caption).foregroundColor(.secondary)
                 Spacer()
-                Text("\(booster.connectionCount) 条连接")
+                Text(verbatim: "\(booster.connectionCount) 条连接")
                     .font(.caption2).foregroundColor(.secondary)
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
