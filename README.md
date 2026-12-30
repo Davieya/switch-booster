@@ -178,7 +178,7 @@ design/
 
 ## Windows 版
 
-同一个仓库的 [windows/](windows/) 目录是 Windows 版（Go 编写，单文件 `SwitchBooster-windows-amd64.exe`，内嵌同款 mihomo 内核）。和 macOS 版功能一致：自带内核、导入订阅、自动测速、关闭后恢复、不碰系统网络设置。
+同一个仓库的 [windows/](windows/) 目录是 Windows 版（Go 编写，单文件 `SwitchBooster-windows-amd64.exe`，内嵌同款 mihomo 内核）。和 macOS 版功能一致：自带内核、导入订阅、自动测速、关闭后恢复、不碰系统网络设置。v2.2.0 起节点测速方式与 macOS 版对齐（与 Clash Verge 相同的并发与超时规则、每节点实测延迟、配色一致），订阅每 7 天自动刷新，也可在面板里点「更新」立即刷新；若订阅自带 DNS 配置，会像 macOS 版一样自动应用。
 
 - 界面在本机浏览器里打开（托盘图标 → 「打开面板」），关闭浏览器标签页不会停止加速，托盘右键「退出」或页面里的「退出」才会
 - 首次运行会在 `%LOCALAPPDATA%\SwitchBooster\` 释放内核和保存订阅；「清除数据」会删掉整个目录
